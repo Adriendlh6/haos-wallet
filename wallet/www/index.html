@@ -1,0 +1,1881 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>HA Finances</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="static/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <p class="brand-name">HA Finances</p>
+            <p class="brand-tag" id="brand-tag">Finances personnelles</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+        <button
+          class="icon-btn icon-btn-primary"
+          id="btn-quick-add"
+          type="button"
+          aria-label="Ajouter une transaction"
+          title="Ajouter une transaction"
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path
+              d="M12 5v14M5 12h14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+        <button
+          class="icon-btn"
+          id="btn-settings"
+          type="button"
+          aria-label="Paramètres"
+          title="Paramètres"
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <g
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <circle cx="12" cy="12" r="6.6" />
+              <path d="M12 2.6v2.8M12 18.6v2.8M2.6 12h2.8M18.6 12h2.8" />
+              <path
+                d="M5.35 5.35l2 2M16.65 16.65l2 2M5.35 18.65l2-2M16.65 7.35l2-2"
+              />
+            </g>
+          </svg>
+        </button>
+        </div>
+      </header>
+
+      <main>
+        <!-- Accueil -->
+        <section id="view-dashboard" class="view is-active">
+          <div class="section-head">
+            <div>
+              <h1>Accueil</h1>
+              <p class="lede">Votre situation financière en un coup d’œil.</p>
+            </div>
+            <div class="month-nav">
+              <button
+                class="btn ghost small"
+                id="dash-prev"
+                type="button"
+                aria-label="Mois précédent"
+              >
+                ‹
+              </button>
+              <strong id="dash-month-label"></strong>
+              <button
+                class="btn ghost small"
+                id="dash-next"
+                type="button"
+                aria-label="Mois suivant"
+              >
+                ›
+              </button>
+              <select id="dash-currency" aria-label="Devise" hidden></select>
+            </div>
+          </div>
+          <div id="dash-summary" class="summary-strip"></div>
+          <div class="panel" id="dash-activity-panel">
+            <h2>Activité</h2>
+            <div id="dash-upcoming-section">
+              <div class="panel-subhead">
+                <h3>À venir</h3>
+                <button class="btn ghost small" id="dash-all-scheduled" type="button">
+                  Tout voir
+                </button>
+              </div>
+              <div id="dash-forecast" class="forecast-line"></div>
+              <div id="dash-upcoming" class="list"></div>
+            </div>
+            <div id="dash-recent-section">
+              <div class="panel-subhead">
+                <h3>Dernières transactions</h3>
+                <button class="btn ghost small" id="dash-all-tx" type="button">
+                  Tout voir
+                </button>
+              </div>
+              <div id="dash-recent" class="list"></div>
+            </div>
+          </div>
+          <div class="panel" id="dash-budgets-panel">
+            <div class="panel-head">
+              <h2>Budgets</h2>
+              <button class="btn ghost small" id="dash-all-budgets" type="button">
+                Tout voir
+              </button>
+            </div>
+            <div id="dash-budgets"></div>
+          </div>
+          <div class="panel" id="dash-goals-panel" hidden>
+            <div class="panel-head">
+              <h2>Objectifs</h2>
+              <button class="btn ghost small" id="dash-all-goals" type="button">
+                Tout voir
+              </button>
+            </div>
+            <div id="dash-goals"></div>
+          </div>
+          <div class="panel" id="dash-debts-panel" hidden>
+            <div class="panel-head">
+              <h2>Dettes</h2>
+              <button class="btn ghost small" id="dash-all-debts" type="button">
+                Tout voir
+              </button>
+            </div>
+            <div id="dash-debts"></div>
+          </div>
+          <div class="panel">
+            <h2>Dépenses par catégorie</h2>
+            <div id="dash-spending"></div>
+          </div>
+        </section>
+
+        <!-- Comptes -->
+        <section id="view-accounts" class="view">
+          <div id="accounts-overview">
+            <div class="section-head">
+              <div>
+                <h1>Comptes</h1>
+                <p class="lede">Créez et suivez vos comptes bancaires.</p>
+              </div>
+              <button class="btn primary" id="btn-new-account" type="button">
+                Nouveau compte
+              </button>
+            </div>
+            <div id="accounts-summary" class="summary-strip" hidden></div>
+            <div class="sort-bar" id="accounts-sort-bar" hidden>
+              <label for="accounts-sort">Trier par</label>
+              <select id="accounts-sort">
+                <option value="bank">Banque</option>
+                <option value="type">Type de compte</option>
+                <option value="amount_desc">Montant (du plus élevé)</option>
+                <option value="amount_asc">Montant (du plus faible)</option>
+              </select>
+            </div>
+            <div id="accounts-list" class="list"></div>
+          </div>
+
+          <!-- Détail d'un compte -->
+          <div id="account-detail" hidden>
+            <div id="account-main">
+            <button class="btn ghost small back-btn" id="account-back" type="button">
+              ‹ Comptes
+            </button>
+            <div class="section-head">
+              <div>
+                <h1 id="ad-title"></h1>
+                <p class="lede" id="ad-subtitle"></p>
+              </div>
+              <div class="detail-actions">
+                <button
+                  class="icon-btn icon-btn-small"
+                  id="ad-stats"
+                  type="button"
+                  aria-label="Statistiques"
+                  title="Statistiques"
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                    <path
+                      d="M4 19V10M10 19V5M16 19v-7M22 19H2"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </button>
+                <button
+                  class="icon-btn icon-btn-small"
+                  id="ad-forecast"
+                  type="button"
+                  aria-label="Prévisionnel"
+                  title="Prévisionnel"
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                    <path
+                      d="M3 20h18M5 16l4-5 4 3 5-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </button>
+                <button
+                  class="icon-btn icon-btn-small"
+                  id="ad-goal"
+                  type="button"
+                  aria-label="Objectifs"
+                  title="Objectifs"
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                    <circle
+                      cx="12"
+                      cy="12"
+                      r="8"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    />
+                    <circle
+                      cx="12"
+                      cy="12"
+                      r="4"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    />
+                    <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+                  </svg>
+                </button>
+                <button class="btn primary" id="ad-add" type="button">
+                  + Ajouter une transaction
+                </button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Caractéristiques</h2>
+                <div class="menu-wrap">
+                  <button
+                    class="icon-btn icon-btn-small"
+                    id="ad-menu-btn"
+                    type="button"
+                    aria-label="Options du compte"
+                    title="Options"
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                    aria-controls="ad-menu"
+                  >
+                    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                      <g fill="currentColor">
+                        <circle cx="5.5" cy="12" r="1.7" />
+                        <circle cx="12" cy="12" r="1.7" />
+                        <circle cx="18.5" cy="12" r="1.7" />
+                      </g>
+                    </svg>
+                  </button>
+                  <div class="menu" id="ad-menu" role="menu" hidden>
+                    <button class="menu-item" id="ad-edit" type="button" role="menuitem">Modifier</button>
+                    <button class="menu-item" id="ad-archive" type="button" role="menuitem">Clôturer</button>
+                    <button class="menu-item danger" id="ad-delete" type="button" role="menuitem">Supprimer</button>
+                  </div>
+                </div>
+              </div>
+              <div id="ad-balance" class="detail-balance"></div>
+              <div id="ad-gauge"></div>
+              <div class="detail-actions" id="ad-loan-actions" hidden>
+                <button class="btn primary small" id="ad-repay" type="button">
+                  Rembourser
+                </button>
+                <button class="btn ghost small" id="ad-schedule-loan" type="button">
+                  Planifier <span class="btn-check" id="ad-schedule-loan-check" hidden aria-hidden="true">✓</span>
+                </button>
+                <button class="btn ghost small" id="ad-link-scheduled" type="button" hidden>
+                  Rapprocher
+                </button>
+              </div>
+              <div class="detail-actions" id="ad-card-actions" hidden>
+                <button class="btn ghost small" id="ad-schedule-card" type="button">
+                  Planifier
+                  <span class="btn-check" id="ad-schedule-card-check" hidden aria-hidden="true">✓</span>
+                </button>
+              </div>
+              <div id="ad-loan-schedule" class="loan-schedule" hidden></div>
+              <div id="ad-linked-debts" class="linked-debts" hidden></div>
+              <details class="facts-details" id="ad-facts-details">
+                <summary>
+                  <span>Détails du compte</span>
+                  <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                    <path
+                      d="m6 9 6 6 6-6"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </summary>
+                <dl id="ad-facts" class="facts"></dl>
+              </details>
+            </div>
+
+            <div class="panel" id="ad-month-panel">
+              <div class="panel-head">
+                <h2>Ce mois-ci</h2>
+                <div class="month-nav">
+                  <button class="btn ghost small" id="ad-prev" type="button" aria-label="Mois précédent">‹</button>
+                  <strong id="ad-month-label"></strong>
+                  <button class="btn ghost small" id="ad-next" type="button" aria-label="Mois suivant">›</button>
+                </div>
+              </div>
+              <div id="ad-summary" class="summary-strip"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Transactions du compte</h2>
+                <span id="ad-count" class="lede count-line"></span>
+              </div>
+              <div class="filter-bar">
+                <input
+                  id="ad-q"
+                  type="search"
+                  placeholder="Rechercher (description, catégorie)"
+                  aria-label="Recherche"
+                  maxlength="200"
+                />
+                <button
+                  class="btn ghost filter-toggle"
+                  id="ad-filters-btn"
+                  type="button"
+                  aria-expanded="false"
+                  aria-controls="ad-filters-panel"
+                >
+                  Filtres <span id="ad-filters-badge" class="badge" hidden>0</span>
+                </button>
+              </div>
+              <div class="filters detail-filters" id="ad-filters-panel" hidden>
+                <label class="filter-wide">
+                  Pointage
+                  <select id="ad-reconciled">
+                    <option value="">Toutes</option>
+                    <option value="true">Pointées</option>
+                    <option value="false">Non pointées</option>
+                  </select>
+                </label>
+                <label>
+                  Du
+                  <input id="ad-from" type="date" />
+                </label>
+                <label>
+                  Au
+                  <input id="ad-to" type="date" />
+                </label>
+                <button class="btn ghost small" id="ad-reset" type="button">Réinitialiser</button>
+              </div>
+              <div id="ad-tx-list" class="list"></div>
+              <div class="load-more">
+                <button class="btn ghost" id="ad-load-more" type="button" hidden>
+                  Charger plus
+                </button>
+              </div>
+            </div>
+            </div>
+
+            <div id="account-forecast" hidden>
+              <button class="btn ghost small back-btn" id="af-back" type="button">
+                ‹ Compte
+              </button>
+              <div class="section-head">
+                <div>
+                  <h1>Prévisionnel</h1>
+                  <p class="lede" id="af-subtitle">
+                    Solde projeté sur 6 mois (échéances planifiées et budgets).
+                  </p>
+                </div>
+              </div>
+              <div class="panel">
+                <div id="af-forecast"></div>
+              </div>
+            </div>
+
+            <div id="account-goals" hidden>
+              <button class="btn ghost small back-btn" id="ag-back" type="button">
+                ‹ Compte
+              </button>
+              <div class="section-head">
+                <div>
+                  <h1>Objectifs</h1>
+                  <p class="lede" id="ag-subtitle">
+                    Cagnottes liées à ce compte et répartition du solde.
+                  </p>
+                </div>
+                <button class="btn primary" id="ag-new" type="button">
+                  Nouvel objectif
+                </button>
+              </div>
+              <div class="panel">
+                <div id="ag-split"></div>
+                <div id="ag-list" class="list"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Transactions -->
+        <section id="view-transactions" class="view">
+          <div class="section-head">
+            <div>
+              <h1>Transactions</h1>
+              <p class="lede">
+                Dépenses, recettes et virements entre vos comptes.
+              </p>
+            </div>
+            <button class="btn primary" id="btn-new-transaction" type="button">
+              Nouvelle transaction
+            </button>
+          </div>
+
+          <div class="filter-bar">
+            <input
+              id="f-q"
+              type="search"
+              placeholder="Rechercher (description, catégorie)"
+              aria-label="Recherche"
+              maxlength="200"
+            />
+            <button
+              class="btn ghost filter-toggle"
+              id="btn-filters"
+              type="button"
+              aria-expanded="false"
+              aria-controls="filters-panel"
+            >
+              Filtres <span id="filters-badge" class="badge" hidden>0</span>
+            </button>
+          </div>
+
+          <div class="filters" id="filters-panel" hidden>
+            <label>
+              Compte
+              <select id="f-account"></select>
+            </label>
+            <label>
+              Type
+              <select id="f-type">
+                <option value="">Tous les types</option>
+                <option value="expense">Dépenses</option>
+                <option value="income">Recettes</option>
+                <option value="transfer">Virements</option>
+              </select>
+            </label>
+            <label>
+              Catégorie
+              <select id="f-category"></select>
+            </label>
+            <label>
+              Étiquette
+              <select id="f-label"></select>
+            </label>
+            <label>
+              Pointage
+              <select id="f-reconciled">
+                <option value="">Toutes</option>
+                <option value="true">Pointées</option>
+                <option value="false">Non pointées</option>
+              </select>
+            </label>
+            <label>
+              Du
+              <input id="f-from" type="date" />
+            </label>
+            <label>
+              Au
+              <input id="f-to" type="date" />
+            </label>
+            <button class="btn ghost small" id="f-reset" type="button">
+              Réinitialiser
+            </button>
+          </div>
+
+          <p id="transactions-count" class="lede count-line"></p>
+          <div id="transactions-list" class="list"></div>
+          <div class="load-more">
+            <button class="btn ghost" id="btn-load-more" type="button" hidden>
+              Charger plus
+            </button>
+          </div>
+        </section>
+
+        <!-- Budgets -->
+        <section id="view-budgets" class="view">
+          <div class="section-head">
+            <div>
+              <h1>Budgets</h1>
+              <p class="lede">
+                Fixez des limites par catégorie et suivez votre consommation.
+              </p>
+            </div>
+            <button class="btn primary" id="btn-new-budget" type="button">
+              Nouveau budget
+            </button>
+          </div>
+          <div class="month-nav budget-month">
+            <button
+              class="btn ghost small"
+              id="bud-prev"
+              type="button"
+              aria-label="Mois précédent"
+            >
+              ‹
+            </button>
+            <strong id="bud-month-label"></strong>
+            <button
+              class="btn ghost small"
+              id="bud-next"
+              type="button"
+              aria-label="Mois suivant"
+            >
+              ›
+            </button>
+          </div>
+          <div id="budgets-list" class="list"></div>
+        </section>
+
+        <!-- Statistiques -->
+        <section id="view-stats" class="view">
+          <button class="btn ghost small back-btn" id="stats-back" type="button" hidden>
+            ‹ Compte
+          </button>
+          <div class="section-head">
+            <div>
+              <h1>Statistiques</h1>
+              <p class="lede">Revenus, dépenses et évolution de vos comptes.</p>
+            </div>
+          </div>
+
+          <div class="panel stats-filters">
+            <div class="stats-filter-row">
+              <label>
+                Période
+                <select id="st-period">
+                  <option value="month">Ce mois</option>
+                  <option value="3m">3 derniers mois</option>
+                  <option value="6m">6 derniers mois</option>
+                  <option value="12m">12 derniers mois</option>
+                  <option value="year">Cette année</option>
+                  <option value="custom">Personnalisée</option>
+                </select>
+              </label>
+              <label>
+                Compte
+                <select id="st-account"></select>
+              </label>
+              <label id="st-currency-wrap" hidden>
+                Devise
+                <select id="st-currency"></select>
+              </label>
+            </div>
+            <div class="stats-filter-row" id="st-custom" hidden>
+              <label>
+                Du
+                <input id="st-from" type="date" />
+              </label>
+              <label>
+                Au
+                <input id="st-to" type="date" />
+              </label>
+            </div>
+            <p id="st-range-label" class="lede count-line"></p>
+          </div>
+
+          <div id="st-summary" class="summary-strip"></div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Par catégorie</h2>
+              <div class="seg seg-2 stats-seg" role="radiogroup" aria-label="Type d'opération">
+                <label class="seg-option">
+                  <input type="radio" name="st-kind" value="expense" checked />
+                  <span>Dépenses</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="st-kind" value="income" />
+                  <span>Revenus</span>
+                </label>
+              </div>
+            </div>
+            <div id="st-categories"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Revenus et dépenses</h2>
+              <div class="chart-legend">
+                <span><i class="legend-dot income"></i>Revenus</span>
+                <span><i class="legend-dot expense"></i>Dépenses</span>
+              </div>
+            </div>
+            <div id="st-monthly"></div>
+          </div>
+
+          <div class="panel">
+            <h2>Évolution du solde</h2>
+            <div id="st-balance"></div>
+          </div>
+        </section>
+
+        <!-- Paiements planifiés -->
+        <section id="view-scheduled" class="view">
+          <button class="btn ghost small back-btn" id="scheduled-back" type="button">
+            ‹ Accueil
+          </button>
+          <div class="section-head">
+            <div>
+              <h1>Paiements planifiés</h1>
+              <p class="lede">
+                Échéances à valider, prévision du solde et paiements récurrents.
+              </p>
+            </div>
+            <button class="btn primary" id="btn-new-scheduled" type="button">
+              Nouveau paiement
+            </button>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Prévision du solde</h2>
+              <div class="seg seg-3 stats-seg" role="radiogroup" aria-label="Horizon">
+                <label class="seg-option">
+                  <input type="radio" name="sch-days" value="30" checked />
+                  <span>30 j</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="sch-days" value="60" />
+                  <span>60 j</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="sch-days" value="90" />
+                  <span>90 j</span>
+                </label>
+              </div>
+            </div>
+            <div class="sch-forecast-controls">
+              <select id="sch-account" aria-label="Compte"></select>
+              <select id="sch-currency" aria-label="Devise" hidden></select>
+            </div>
+            <div id="sch-forecast"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Échéances</h2>
+              <div class="seg seg-2 stats-seg" role="radiogroup" aria-label="Affichage">
+                <label class="seg-option">
+                  <input type="radio" name="sch-mode" value="list" checked />
+                  <span>Liste</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="sch-mode" value="calendar" />
+                  <span>Calendrier</span>
+                </label>
+              </div>
+            </div>
+            <div class="month-nav sch-cal-nav">
+              <button class="btn ghost small" id="sch-cal-prev" type="button" aria-label="Mois précédent">‹</button>
+              <strong id="sch-cal-label"></strong>
+              <button class="btn ghost small" id="sch-cal-next" type="button" aria-label="Mois suivant">›</button>
+            </div>
+            <div id="sch-list-mode">
+              <div id="sch-occurrences" class="list"></div>
+            </div>
+            <div id="sch-calendar-mode" hidden>
+              <div id="sch-calendar"></div>
+              <div id="sch-day-detail" class="list"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2>Paiements</h2>
+            <div id="sch-payments" class="list"></div>
+          </div>
+        </section>
+
+        <!-- Objectifs et dettes -->
+        <section id="view-goals" class="view">
+          <button class="btn ghost small back-btn" id="goals-back" type="button">
+            ‹ Accueil
+          </button>
+          <div class="section-head">
+            <div>
+              <h1>Objectifs et dettes</h1>
+              <p class="lede">
+                Cagnottes liées à un compte, crédits et emprunts entre particuliers.
+              </p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Objectifs</h2>
+              <button class="btn primary small" id="btn-new-goal" type="button">
+                Nouvel objectif
+              </button>
+            </div>
+            <div id="goals-list" class="list"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Dettes</h2>
+              <button class="btn primary small" id="btn-new-debt" type="button">
+                Nouvelle dette
+              </button>
+            </div>
+            <div id="debts-list" class="list"></div>
+          </div>
+        </section>
+
+        <!-- Modèles -->
+        <section id="view-templates" class="view">
+          <button class="btn ghost small back-btn" id="templates-back" type="button">
+            ‹ Accueil
+          </button>
+          <div class="section-head">
+            <div>
+              <h1>Modèles</h1>
+              <p class="lede">
+                Transactions types à réutiliser depuis le bouton « + ».
+              </p>
+            </div>
+            <button class="btn primary" id="btn-new-template" type="button">
+              Nouveau modèle
+            </button>
+          </div>
+          <div class="panel">
+            <div id="templates-list" class="list"></div>
+          </div>
+        </section>
+
+        <!-- Sécurité -->
+        <section id="view-security" class="view">
+          <button class="btn ghost small back-btn" id="security-back" type="button">
+            ‹ Accueil
+          </button>
+          <div class="section-head">
+            <div>
+              <h1>Sécurité</h1>
+              <p class="lede">
+                Protégez l’application par un mot de passe ou un code PIN.
+              </p>
+            </div>
+          </div>
+
+          <div class="panel security-panel">
+
+            <!-- Verrouillage non configuré -->
+            <form id="lock-setup-form" autocomplete="off">
+              <p class="hint">
+                Protégez l’application par un mot de passe (ou un code PIN). Il sera demandé
+                à l’ouverture et après une période d’inactivité.
+              </p>
+              <label>
+                Mot de passe
+                <input
+                  id="lock-setup-password"
+                  type="password"
+                  minlength="4"
+                  maxlength="200"
+                  autocomplete="new-password"
+                  required
+                />
+              </label>
+              <label>
+                Confirmer le mot de passe
+                <input
+                  id="lock-setup-confirm"
+                  type="password"
+                  minlength="4"
+                  maxlength="200"
+                  autocomplete="new-password"
+                  required
+                />
+              </label>
+              <label>
+                Verrouiller après inactivité
+                <select id="lock-setup-timeout" class="lock-timeout"></select>
+              </label>
+              <div class="dialog-actions">
+                <button class="btn primary" type="submit">Activer le verrouillage</button>
+              </div>
+            </form>
+
+            <!-- Verrouillage actif -->
+            <div id="lock-manage" hidden>
+              <p class="lock-state"><span class="tag">Verrouillage activé</span></p>
+              <button class="btn ghost" id="btn-lock-now" type="button">
+                Verrouiller maintenant
+              </button>
+              <form id="lock-change-form" autocomplete="off">
+                <label>
+                  Verrouiller après inactivité
+                  <select id="lock-change-timeout" class="lock-timeout"></select>
+                </label>
+                <label>
+                  Nouveau mot de passe (optionnel)
+                  <input
+                    id="lock-change-new"
+                    type="password"
+                    minlength="4"
+                    maxlength="200"
+                    autocomplete="new-password"
+                  />
+                </label>
+                <label>
+                  Confirmer le nouveau mot de passe
+                  <input
+                    id="lock-change-confirm"
+                    type="password"
+                    minlength="4"
+                    maxlength="200"
+                    autocomplete="new-password"
+                  />
+                </label>
+                <label>
+                  Mot de passe actuel
+                  <input
+                    id="lock-change-current"
+                    type="password"
+                    maxlength="200"
+                    autocomplete="current-password"
+                    required
+                  />
+                </label>
+                <div class="dialog-actions">
+                  <button class="btn primary" type="submit">Enregistrer</button>
+                </div>
+              </form>
+              <details class="advanced">
+                <summary>Désactiver le verrouillage</summary>
+                <form id="lock-disable-form" autocomplete="off">
+                  <label>
+                    Mot de passe actuel
+                    <input
+                      id="lock-disable-current"
+                      type="password"
+                      maxlength="200"
+                      autocomplete="current-password"
+                      required
+                    />
+                  </label>
+                  <div class="dialog-actions">
+                    <button class="btn danger" type="submit">Désactiver</button>
+                  </div>
+                </form>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <!-- Organisation -->
+        <section id="view-organisation" class="view">
+          <button class="btn ghost small back-btn" id="organisation-back" type="button">
+            ‹ Accueil
+          </button>
+          <div class="section-head">
+            <div>
+              <h1>Organisation</h1>
+              <p class="lede">
+                Catégories, sous-catégories et étiquettes pour analyser vos
+                finances.
+              </p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Catégories</h2>
+              <button class="btn primary small" id="btn-new-category" type="button">
+                Nouvelle catégorie
+              </button>
+            </div>
+            <h3 class="group-title">Dépenses</h3>
+            <div id="categories-expense" class="list"></div>
+            <h3 class="group-title">Revenus</h3>
+            <div id="categories-income" class="list"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Étiquettes</h2>
+              <button class="btn primary small" id="btn-new-label" type="button">
+                Nouvelle étiquette
+              </button>
+            </div>
+            <p class="lede">
+              Jusqu’à 5 étiquettes par transaction, pour regrouper par projet,
+              personne ou occasion.
+            </p>
+            <div id="labels-list" class="list"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Barre de navigation (hors de .app-shell : elle est fixée en bas de l'écran) -->
+    <nav class="tabs" role="tablist" aria-label="Navigation principale">
+      <button
+        class="tab is-active"
+        data-view="dashboard"
+        type="button"
+        role="tab"
+        aria-selected="true"
+      >
+        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3.5 11.2 12 4l8.5 7.2" />
+            <path d="M5.5 9.8V19a1 1 0 0 0 1 1h3.5v-5.5h4V20h3.5a1 1 0 0 0 1-1V9.8" />
+          </g>
+        </svg>
+        <span class="tab-label">Accueil</span>
+      </button>
+      <button class="tab" data-view="accounts" type="button" role="tab" aria-selected="false">
+        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="5.5" width="18" height="13" rx="2.5" />
+            <path d="M3 10h18" />
+            <path d="M6.5 15h4" />
+          </g>
+        </svg>
+        <span class="tab-label">Comptes</span>
+      </button>
+      <button class="tab" data-view="transactions" type="button" role="tab" aria-selected="false">
+        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 8h14" />
+            <path d="m14.5 4.5 3.5 3.5-3.5 3.5" />
+            <path d="M20 16H6" />
+            <path d="m9.5 12.5L6 16l3.5 3.5" />
+          </g>
+        </svg>
+        <span class="tab-label">Transactions</span>
+      </button>
+      <button class="tab" data-view="budgets" type="button" role="tab" aria-selected="false">
+        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="8" />
+            <path d="M12 4v8h8" />
+          </g>
+        </svg>
+        <span class="tab-label">Budgets</span>
+      </button>
+      <button class="tab" data-view="stats" type="button" role="tab" aria-selected="false">
+        <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 20h16" />
+            <path d="M7 20v-6" />
+            <path d="M12 20V6" />
+            <path d="M17 20v-9" />
+          </g>
+        </svg>
+        <span class="tab-label">Stats</span>
+      </button>
+    </nav>
+
+    <!-- Compte -->
+    <dialog id="account-dialog">
+      <form id="account-form" method="dialog">
+        <h2 id="account-dialog-title">Nouveau compte</h2>
+        <input type="hidden" id="account-id" />
+        <label>
+          Banque
+          <input
+            id="account-bank"
+            name="bank_name"
+            maxlength="120"
+            list="bank-suggestions"
+            placeholder="Ex. Crédit Agricole"
+            autocomplete="off"
+          />
+          <datalist id="bank-suggestions"></datalist>
+        </label>
+        <label>
+          Nom du compte
+          <input id="account-name" name="name" required maxlength="120" />
+        </label>
+        <label>
+          Type
+          <select id="account-type" name="type">
+            <option value="courant">Compte courant</option>
+            <option value="epargne">Épargne</option>
+            <option value="credit">Carte de crédit</option>
+            <option value="pret">Prêt / emprunt</option>
+            <option value="autre">Autre</option>
+          </select>
+        </label>
+        <p class="hint" id="account-type-hint" hidden></p>
+        <div id="account-credit-fields" hidden>
+          <div class="seg seg-2" role="radiogroup" aria-label="Mode de la carte">
+            <label class="seg-option">
+              <input type="radio" name="account-credit-mode" value="renouvelable" checked />
+              <span>Crédit renouvelable</span>
+            </label>
+            <label class="seg-option">
+              <input type="radio" name="account-credit-mode" value="differe" />
+              <span>Débit différé</span>
+            </label>
+          </div>
+          <label id="account-card-payment-field" hidden>
+            Compte de prélèvement
+            <select id="account-card-payment-account"></select>
+          </label>
+          <div id="account-credit-renouvelable-fields" hidden>
+            <label>
+              Plafond de la carte
+              <input
+                id="account-credit-plafond"
+                type="number"
+                step="0.01"
+                min="0.01"
+                placeholder="ex. 2000"
+              />
+            </label>
+            <div class="form-row">
+              <label>
+                Mensualité
+                <input
+                  id="account-credit-monthly"
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  placeholder="ex. 50"
+                />
+              </label>
+              <label>
+                Assurance incluse
+                <input
+                  id="account-credit-insurance"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value="0"
+                  placeholder="ex. 0"
+                />
+              </label>
+            </div>
+            <div class="form-row">
+              <label>
+                TAEG (%)
+                <input
+                  id="account-credit-taeg"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  placeholder="optionnel"
+                />
+              </label>
+              <label>
+                1ʳᵉ échéance
+                <input id="account-credit-start" type="date" />
+              </label>
+            </div>
+            <label>
+              1ʳᵉ mensualité
+              <input
+                id="account-credit-first"
+                type="number"
+                step="0.01"
+                min="0.01"
+                placeholder="si différente"
+              />
+            </label>
+            <p class="hint">
+              Le plafond est la réserve. La mensualité sert à Planifier / Rembourser.
+              Avec un TAEG, le remboursement propose un découpage capital / intérêts
+              (intérêts ≈ encours × TAEG/12).
+            </p>
+          </div>
+          <div id="account-credit-differe-fields" hidden>
+            <label>
+              Jour de débit
+              <input
+                id="account-card-settle-day"
+                type="number"
+                min="1"
+                max="28"
+                step="1"
+                value="5"
+              />
+            </label>
+            <p class="hint">
+              Les achats du mois sont prélevés en une fois sur ce compte. Le montant du
+              paiement planifié sera ajusté à chaque validation.
+            </p>
+          </div>
+        </div>
+        <div id="account-loan-fields" hidden>
+          <label>
+            Contrepartie
+            <input id="account-loan-counterparty" maxlength="120" placeholder="Banque, organisme…" />
+          </label>
+          <div class="form-row">
+            <label>
+              Capital emprunté
+              <input id="account-loan-principal" type="number" step="0.01" min="0.01" />
+            </label>
+            <label>
+              Échéance
+              <input id="account-loan-due" type="date" />
+            </label>
+          </div>
+          <div class="form-row">
+            <label>
+              Mensualité
+              <input id="account-loan-monthly" type="number" step="0.01" min="0.01" placeholder="ex. 128,73" />
+            </label>
+            <label>
+              Durée (mois)
+              <input id="account-loan-duration" type="number" step="1" min="1" max="600" placeholder="ex. 84" />
+            </label>
+          </div>
+          <div class="form-row">
+            <label>
+              Assurance incluse
+              <input id="account-loan-insurance" type="number" step="0.01" min="0" value="0" placeholder="ex. 14,36" />
+            </label>
+            <label>
+              1ʳᵉ échéance
+              <input id="account-loan-start" type="date" />
+            </label>
+          </div>
+          <label>
+            1ʳᵉ mensualité
+            <input id="account-loan-first" type="number" step="0.01" min="0.01" placeholder="si différente (ex. 160,32)" />
+          </label>
+          <p class="hint">Comme sur votre échéancier banque : mensualité habituelle, assurance comprise, 1ʳᵉ si prorata.</p>
+          <label>
+            Compte de prélèvement
+            <select id="account-loan-payment-account">
+              <option value="">Aucun</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row" id="account-balance-row">
+          <label>
+            Devise
+            <input id="account-currency" name="currency" value="EUR" maxlength="8" />
+          </label>
+          <label id="account-initial-balance-field">
+            Solde initial
+            <input
+              id="account-initial-balance"
+              name="initial_balance"
+              type="number"
+              step="0.01"
+              value="0"
+            />
+          </label>
+        </div>
+        <label>
+          Couleur
+          <input id="account-color" name="color" type="color" value="#0f6b56" />
+        </label>
+        <label>
+          Notes
+          <textarea id="account-notes" name="notes" rows="2"></textarea>
+        </label>
+        <details class="advanced" id="account-advanced">
+          <summary>Options avancées</summary>
+          <div class="advanced-body">
+            <div class="form-row">
+              <label id="account-overdraft-field">
+                <span id="account-overdraft-label">Découvert autorisé</span>
+                <input
+                  id="account-overdraft"
+                  name="overdraft_limit"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value="0"
+                />
+              </label>
+              <label id="account-max-balance-field">
+                <span id="account-max-balance-label">Montant maximum</span>
+                <input
+                  id="account-max-balance"
+                  name="max_balance"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  placeholder="Aucun"
+                />
+              </label>
+            </div>
+            <label class="check">
+              <input type="checkbox" id="account-excluded" />
+              <span>
+                Hors analyse
+                <small class="hint">
+                  Ce compte est ignoré dans le solde total, les revenus et dépenses, les
+                  graphiques et les budgets.
+                </small>
+              </span>
+            </label>
+          </div>
+        </details>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="account-dialog">
+            Annuler
+          </button>
+          <button class="btn primary" type="submit">Enregistrer</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Transaction -->
+    <dialog id="transaction-dialog">
+      <form id="transaction-form" method="dialog">
+        <h2 id="transaction-dialog-title">Nouvelle transaction</h2>
+        <input type="hidden" id="transaction-id" />
+
+        <label id="tx-template-field" hidden>
+          Modèle
+          <select id="transaction-template"></select>
+        </label>
+        <label id="tx-name-field" hidden>
+          Nom du modèle
+          <input id="transaction-name" maxlength="120" placeholder="Courses du samedi…" />
+        </label>
+
+        <div class="seg" role="radiogroup" aria-label="Type de transaction">
+          <label class="seg-option">
+            <input type="radio" name="tx-type" value="expense" checked />
+            <span>Dépense</span>
+          </label>
+          <label class="seg-option">
+            <input type="radio" name="tx-type" value="income" />
+            <span>Recette</span>
+          </label>
+          <label class="seg-option">
+            <input type="radio" name="tx-type" value="transfer" id="tx-type-transfer" />
+            <span>Virement</span>
+          </label>
+        </div>
+
+        <label>
+          <span id="tx-account-label">Compte</span>
+          <select id="transaction-account" required></select>
+        </label>
+        <label id="tx-to-account-field" hidden>
+          Compte de destination
+          <select id="transaction-to-account"></select>
+        </label>
+
+        <div class="form-row">
+          <label>
+            <span id="tx-amount-label">Montant</span>
+            <input
+              id="transaction-amount"
+              autofocus
+              type="number"
+              step="0.01"
+              min="0.01"
+              required
+            />
+          </label>
+          <label id="tx-date-field">
+            Date
+            <input id="transaction-date" type="date" required />
+          </label>
+        </div>
+
+        <label>
+          Description
+          <input
+            id="transaction-description"
+            maxlength="200"
+            list="transaction-description-list"
+            autocomplete="off"
+          />
+          <datalist id="transaction-description-list"></datalist>
+        </label>
+
+        <label id="tx-category-field">
+          Catégorie
+          <select id="transaction-category"></select>
+        </label>
+        <div id="tx-notes" class="tx-notes" aria-live="polite">
+          <p class="tx-note" id="tx-suggest-hint" hidden></p>
+          <div id="tx-budget-line"></div>
+        </div>
+
+        <div id="tx-labels-field" class="field-group">
+          <span class="field-label">Étiquettes (5 maximum)</span>
+          <div id="transaction-labels" class="chips"></div>
+        </div>
+
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="transaction-dialog">
+            Annuler
+          </button>
+          <button class="btn primary" type="submit">Enregistrer</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Paiement planifié -->
+    <dialog id="link-scheduled-dialog">
+      <form id="link-scheduled-form" method="dialog">
+        <h2>Rapprocher un paiement planifié</h2>
+        <input type="hidden" id="link-scheduled-debt-id" />
+        <p class="hint">Choisissez un paiement déjà créé pour le lier à ce prêt.</p>
+        <label>
+          Paiement planifié
+          <select id="link-scheduled-select" required></select>
+        </label>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="link-scheduled-dialog">
+            Annuler
+          </button>
+          <button class="btn primary" type="submit">Rapprocher</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="scheduled-dialog">
+      <form id="scheduled-form" method="dialog">
+        <h2 id="scheduled-dialog-title">Nouveau paiement planifié</h2>
+        <input type="hidden" id="scheduled-id" />
+        <input type="hidden" id="scheduled-debt-id" />
+
+        <div class="seg" role="radiogroup" aria-label="Type de paiement">
+          <label class="seg-option">
+            <input type="radio" name="sch-type" value="expense" checked />
+            <span>Dépense</span>
+          </label>
+          <label class="seg-option">
+            <input type="radio" name="sch-type" value="income" />
+            <span>Recette</span>
+          </label>
+          <label class="seg-option">
+            <input type="radio" name="sch-type" value="transfer" />
+            <span>Virement</span>
+          </label>
+        </div>
+
+        <label>
+          Nom
+          <input id="scheduled-name" maxlength="120" required placeholder="Loyer, abonnement…" />
+        </label>
+
+        <label>
+          <span id="scheduled-account-label">Compte</span>
+          <select id="scheduled-account" required></select>
+        </label>
+        <label id="scheduled-to-account-field" hidden>
+          Compte de destination
+          <select id="scheduled-to-account"></select>
+        </label>
+
+        <div class="form-row">
+          <label>
+            Montant
+            <input id="scheduled-amount" type="number" step="0.01" min="0.01" required />
+          </label>
+          <label>
+            Première échéance
+            <input id="scheduled-start" type="date" required />
+          </label>
+        </div>
+
+        <div class="form-row">
+          <label>
+            Fréquence
+            <select id="scheduled-frequency">
+              <option value="once">Une seule fois</option>
+              <option value="daily">Quotidienne</option>
+              <option value="weekly">Hebdomadaire</option>
+              <option value="monthly" selected>Mensuelle</option>
+              <option value="quarterly">Trimestrielle</option>
+              <option value="yearly">Annuelle</option>
+            </select>
+          </label>
+          <label id="scheduled-interval-field">
+            <span id="scheduled-interval-label">Tous les (mois)</span>
+            <input id="scheduled-interval" type="number" min="1" max="365" step="1" value="1" />
+          </label>
+        </div>
+
+        <div id="scheduled-end-fields">
+          <div class="form-row">
+            <label>
+              Fin
+              <select id="scheduled-end-mode">
+                <option value="never">Jamais</option>
+                <option value="date">À une date</option>
+                <option value="count">Après un nombre d’échéances</option>
+              </select>
+            </label>
+            <label id="scheduled-end-date-field" hidden>
+              Date de fin
+              <input id="scheduled-end-date" type="date" />
+            </label>
+            <label id="scheduled-end-count-field" hidden>
+              Nombre d’échéances
+              <input id="scheduled-end-count" type="number" min="1" max="1000" step="1" value="12" />
+            </label>
+          </div>
+        </div>
+
+        <label id="scheduled-category-field">
+          Catégorie
+          <select id="scheduled-category"></select>
+        </label>
+
+        <div id="scheduled-labels-field" class="field-group">
+          <span class="field-label">Étiquettes (5 maximum)</span>
+          <div id="scheduled-labels" class="chips"></div>
+        </div>
+
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="scheduled-dialog">
+            Annuler
+          </button>
+          <button class="btn primary" type="submit">Enregistrer</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Valider une échéance -->
+    <dialog id="confirm-dialog">
+      <form id="confirm-form" method="dialog">
+        <h2>Valider l’échéance</h2>
+        <p class="hint" id="confirm-summary"></p>
+        <input type="hidden" id="confirm-id" />
+        <div class="form-row">
+          <label>
+            Montant
+            <input id="confirm-amount" type="number" step="0.01" min="0.01" required />
+          </label>
+          <label>
+            Date
+            <input id="confirm-date" type="date" required />
+          </label>
+        </div>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="confirm-dialog">
+            Annuler
+          </button>
+          <button class="btn primary" type="submit">Valider</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Catégorie -->
+    <dialog id="category-dialog">
+      <form id="category-form" method="dialog">
+        <h2 id="category-dialog-title">Nouvelle catégorie</h2>
+        <input type="hidden" id="category-id" />
+        <label>
+          Nom
+          <input id="category-name" required maxlength="120" />
+        </label>
+        <div class="form-row">
+          <label>
+            Type
+            <select id="category-type">
+              <option value="expense">Dépense</option>
+              <option value="income">Revenu</option>
+            </select>
+          </label>
+          <label>
+            Couleur
+            <input id="category-color" type="color" value="#6b7280" />
+          </label>
+        </div>
+        <label>
+          Catégorie parente
+          <select id="category-parent"></select>
+        </label>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="category-dialog">
+            Annuler
+          </button>
+          <button class="btn primary" type="submit">Enregistrer</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Budget -->
+    <dialog id="budget-dialog">
+      <form id="budget-form" method="dialog">
+        <h2 id="budget-dialog-title">Nouveau budget</h2>
+        <input type="hidden" id="budget-id" />
+        <label>
+          Nom
+          <input id="budget-name" required maxlength="120" />
+        </label>
+        <div class="form-row">
+          <label>
+            Montant
+            <input
+              id="budget-amount"
+              type="number"
+              step="0.01"
+              min="0.01"
+              required
+            />
+          </label>
+          <label>
+            Devise
+            <select id="budget-currency"></select>
+          </label>
+        </div>
+
+        <div class="seg seg-2" role="radiogroup" aria-label="Période">
+          <label class="seg-option">
+            <input type="radio" name="budget-period" value="monthly" checked />
+            <span>Chaque mois</span>
+          </label>
+          <label class="seg-option">
+            <input type="radio" name="budget-period" value="custom" />
+            <span>Période précise</span>
+          </label>
+        </div>
+
+        <div id="budget-dates" class="form-row" hidden>
+          <label>
+            Du
+            <input id="budget-start" type="date" />
+          </label>
+          <label>
+            Au
+            <input id="budget-end" type="date" />
+          </label>
+        </div>
+
+        <label id="budget-rollover-field" class="check">
+          <input id="budget-rollover" type="checkbox" />
+          <span>Reporter le reste non dépensé au mois suivant</span>
+        </label>
+
+        <div class="field-group">
+          <span class="field-label">Catégories concernées</span>
+          <div id="budget-categories" class="chips"></div>
+          <span class="muted"
+            >Aucune sélection : le budget couvre toutes les dépenses. Une
+            catégorie principale inclut ses sous-catégories.</span
+          >
+        </div>
+
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="budget-dialog">
+            Annuler
+          </button>
+          <button class="btn primary" type="submit">Enregistrer</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Étiquette -->
+    <dialog id="label-dialog">
+      <form id="label-form" method="dialog">
+        <h2 id="label-dialog-title">Nouvelle étiquette</h2>
+        <input type="hidden" id="label-id" />
+        <div class="form-row">
+          <label>
+            Nom
+            <input id="label-name" required maxlength="60" />
+          </label>
+          <label>
+            Couleur
+            <input id="label-color" type="color" value="#6b7280" />
+          </label>
+        </div>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="label-dialog">
+            Annuler
+          </button>
+          <button class="btn primary" type="submit">Enregistrer</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Paramètres -->
+    <dialog id="goal-dialog">
+      <form id="goal-form" method="dialog">
+        <h2 id="goal-dialog-title">Nouvel objectif</h2>
+        <input type="hidden" id="goal-id" />
+        <label>
+          Nom
+          <input id="goal-name" maxlength="120" required placeholder="Vacances, ordinateur…" />
+        </label>
+        <label>
+          Compte suivi
+          <select id="goal-account" required></select>
+        </label>
+        <div class="form-row">
+          <label>
+            Montant cible
+            <input id="goal-target" type="number" step="0.01" min="0.01" required />
+          </label>
+          <label>
+            Échéance
+            <input id="goal-deadline" type="date" />
+          </label>
+        </div>
+        <label>
+          Couleur
+          <input id="goal-color" type="color" value="#0f6b56" />
+        </label>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="goal-dialog">Annuler</button>
+          <button class="btn primary" type="submit">Enregistrer</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="debt-dialog">
+      <form id="debt-form" method="dialog">
+        <h2 id="debt-dialog-title">Nouvelle dette</h2>
+        <input type="hidden" id="debt-id" />
+        <label>
+          Nom
+          <input id="debt-name" maxlength="120" required placeholder="Prêt voiture, ami…" />
+        </label>
+        <div class="seg" role="radiogroup" aria-label="Direction">
+          <label class="seg-option">
+            <input type="radio" name="debt-direction" value="i_owe" checked />
+            <span>Je dois</span>
+          </label>
+          <label class="seg-option">
+            <input type="radio" name="debt-direction" value="owed_to_me" />
+            <span>On me doit</span>
+          </label>
+        </div>
+        <label>
+          Contrepartie
+          <input id="debt-counterparty" maxlength="120" placeholder="Banque, Paul…" />
+        </label>
+        <div class="form-row">
+          <label>
+            Montant initial
+            <input id="debt-original" type="number" step="0.01" min="0.01" required />
+          </label>
+          <label>
+            Reste dû
+            <input id="debt-remaining" type="number" step="0.01" min="0" placeholder="Égal au montant" />
+          </label>
+        </div>
+        <div class="form-row">
+          <label>
+            Devise
+            <input id="debt-currency" maxlength="8" value="EUR" required />
+          </label>
+          <label>
+            Échéance
+            <input id="debt-due" type="date" />
+          </label>
+        </div>
+        <label>
+          Compte pour les remboursements
+          <select id="debt-account">
+            <option value="">Aucun</option>
+          </select>
+        </label>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="debt-dialog">Annuler</button>
+          <button class="btn primary" type="submit">Enregistrer</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="debt-payment-dialog">
+      <form id="debt-payment-form" method="dialog">
+        <h2>Rembourser</h2>
+        <input type="hidden" id="debt-payment-id" />
+        <p class="hint" id="debt-payment-hint"></p>
+        <div id="debt-payment-simple" class="form-row">
+          <label>
+            Montant
+            <input id="debt-payment-amount" type="number" step="0.01" min="0.01" />
+          </label>
+          <label>
+            Date
+            <input id="debt-payment-date" type="date" required />
+          </label>
+        </div>
+        <div id="debt-payment-split" hidden>
+          <div class="form-row">
+            <label>
+              Capital
+              <input id="debt-payment-principal" type="number" step="0.01" min="0" />
+            </label>
+            <label>
+              Intérêts
+              <input id="debt-payment-interest" type="number" step="0.01" min="0" />
+            </label>
+          </div>
+          <div class="form-row">
+            <label>
+              Assurance
+              <input id="debt-payment-insurance" type="number" step="0.01" min="0" />
+            </label>
+            <label>
+              Total
+              <input id="debt-payment-total" type="number" step="0.01" readonly tabindex="-1" />
+            </label>
+          </div>
+          <label>
+            Date
+            <input id="debt-payment-date-split" type="date" />
+          </label>
+        </div>
+        <label id="debt-payment-account-field" hidden>
+          Compte de prélèvement
+          <select id="debt-payment-account">
+            <option value="">Aucun</option>
+          </select>
+        </label>
+        <label>
+          Note
+          <input id="debt-payment-note" maxlength="200" />
+        </label>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="debt-payment-dialog">Annuler</button>
+          <button class="btn primary" type="submit">Enregistrer</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="settings-dialog">
+      <div class="settings">
+        <h2>Paramètres</h2>
+        <section class="settings-section">
+          <h3>Paiements planifiés</h3>
+          <p class="hint">
+            Abonnements, loyers, salaires : validez chaque échéance en un geste.
+          </p>
+          <button class="btn ghost" id="btn-open-scheduled" type="button">
+            Paiements planifiés ›
+          </button>
+        </section>
+        <section class="settings-section">
+          <h3>Objectifs et dettes</h3>
+          <p class="hint">
+            Cagnottes liées à un compte, crédits et emprunts entre particuliers.
+          </p>
+          <button class="btn ghost" id="btn-open-goals" type="button">
+            Objectifs et dettes ›
+          </button>
+        </section>
+        <section class="settings-section">
+          <h3>Modèles</h3>
+          <p class="hint">
+            Transactions types pour préremplir le formulaire en un geste.
+          </p>
+          <button class="btn ghost" id="btn-open-templates" type="button">
+            Modèles de transaction <span id="templates-count" class="muted"></span> ›
+          </button>
+        </section>
+        <section class="settings-section">
+          <h3>Organisation</h3>
+          <p class="hint">Gérez vos catégories, sous-catégories et étiquettes.</p>
+          <button class="btn ghost" id="btn-open-organisation" type="button">
+            Catégories et étiquettes ›
+          </button>
+        </section>
+        <section class="settings-section">
+          <h3>Sécurité</h3>
+          <p class="hint">
+            Mot de passe ou code PIN, avec verrouillage automatique après inactivité.
+          </p>
+          <button class="btn ghost" id="btn-open-security" type="button">
+            Verrouillage <span id="security-state" class="muted"></span> ›
+          </button>
+        </section>
+        <section class="settings-section">
+          <h3>Import / Export</h3>
+          <p class="hint">
+            Sauvegardez ou restaurez tout votre espace courant au format JSON.
+          </p>
+          <div class="dialog-actions">
+            <button class="btn ghost" id="btn-backup-export" type="button">
+              Exporter JSON
+            </button>
+            <button class="btn ghost" id="btn-backup-import" type="button">
+              Importer JSON
+            </button>
+          </div>
+          <input
+            id="backup-import-file"
+            type="file"
+            accept="application/json,.json"
+            hidden
+          />
+        </section>
+        <section class="settings-section">
+          <h3>Communauté</h3>
+          <p class="hint">
+            Bugs, idées et questions : ouvrez une issue sur GitHub (nouvel onglet).
+          </p>
+          <div class="dialog-actions">
+            <a
+              class="btn ghost"
+              href="https://github.com/Adriendlh6/haos-wallet/issues/new/choose"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Signaler un bug / idée
+            </a>
+            <a
+              class="btn ghost"
+              href="https://github.com/Adriendlh6/haos-wallet/issues"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Voir les issues
+            </a>
+          </div>
+        </section>
+        <p class="muted settings-version" id="settings-space" hidden></p>
+        <p class="muted settings-version" id="settings-version"></p>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="settings-dialog">
+            Fermer
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Écran de verrouillage -->
+    <div id="lock-screen" class="lock-screen" hidden>
+      <form id="lock-form" class="lock-card" autocomplete="off">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h2>HA Finances verrouillé</h2>
+        <label>
+          Mot de passe
+          <input
+            id="lock-password"
+            type="password"
+            maxlength="200"
+            autocomplete="current-password"
+            required
+          />
+        </label>
+        <p id="lock-error" class="lock-error" role="alert" hidden></p>
+        <button class="btn primary" type="submit">Déverrouiller</button>
+      </form>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+    <script src="static/app.js"></script>
+  </body>
+</html>

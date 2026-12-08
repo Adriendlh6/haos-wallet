@@ -1,0 +1,29 @@
+name: "HA Finances"
+version: "1.14.14"
+slug: wallet
+description: >-
+  Application de finances personnelles inspirée de BudgetBakers Wallet.
+  Gérez vos comptes et transactions (données stockées dans le volume de l'add-on).
+  Feedback / bugs : https://github.com/Adriendlh6/haos-wallet/issues
+url: "https://github.com/Adriendlh6/haos-wallet"
+arch:
+  - aarch64
+  - amd64
+  - armv7
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+ports:
+  8099/tcp: null
+ports_description:
+  8099/tcp: Accès direct à l’UI (hors chemin ingress HA)
+panel_icon: mdi:wallet-outline
+panel_title: HA Finances
+options:
+  reset_lock: false
+  multi_user: false
+schema:
+  reset_lock: bool
+  multi_user: bool
