@@ -71,6 +71,7 @@
       date_from: "",
       date_to: "",
       transactions: [],
+      dayBalances: {},
       total: 0,
       hasMore: false,
       forecast: null,
@@ -78,6 +79,7 @@
       forecastRequest: 0,
       chartWidth: 0,
       goalsOpen: false,
+      selection: null,
     },
     stats: {
       period: "6m",
@@ -259,6 +261,18 @@
     return `${d}/${m}/${y}`;
   }
 
+  function formatDateLong(iso) {
+    const [y, m, d] = iso.split("-").map(Number);
+    const date = new Date(y, m - 1, d);
+    const label = new Intl.DateTimeFormat("fr-FR", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }).format(date);
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }
+
   function todayIso() {
     const now = new Date();
     const offset = now.getTimezoneOffset();
@@ -283,13 +297,64 @@
     return `<span class="dot" style="background:${safeColor(color)}"></span>`;
   }
 
-  function showToast(message) {
-    els.toast.textContent = message;
-    els.toast.hidden = false;
+  let busyDepth = 0;
+
+  function showToast(message, kind) {
+    const toast = els.toast;
+    toast.textContent = message;
+    toast.classList.remove("is-ok", "is-error");
+    if (kind === "ok") toast.classList.add("is-ok");
+    if (kind === "error") toast.classList.add("is-error");
+    toast.hidden = false;
     clearTimeout(showToast._timer);
-    showToast._timer = setTimeout(() => {
-      els.toast.hidden = true;
-    }, 2800);
+    showToast._timer = setTimeout(
+      () => {
+        toast.hidden = true;
+        toast.classList.remove("is-ok", "is-error");
+      },
+      kind === "error" ? 4200 : 2800
+    );
+  }
+
+  function showBusy(label) {
+    busyDepth += 1;
+    const overlay = $("app-busy");
+    const text = $("app-busy-label");
+    if (text) text.textContent = label || "Chargement…";
+    if (overlay) {
+      overlay.hidden = false;
+      overlay.setAttribute("aria-hidden", "false");
+    }
+    document.documentElement.setAttribute("aria-busy", "true");
+  }
+
+  function hideBusy() {
+    busyDepth = Math.max(0, busyDepth - 1);
+    if (busyDepth > 0) return;
+    const overlay = $("app-busy");
+    if (overlay) {
+      overlay.hidden = true;
+      overlay.setAttribute("aria-hidden", "true");
+    }
+    document.documentElement.removeAttribute("aria-busy");
+  }
+
+  function setButtonBusy(button, busy) {
+    if (!button) return;
+    button.classList.toggle("is-busy", busy);
+    button.disabled = busy;
+  }
+
+  async function runBusy(work, options = {}) {
+    const { button, label, overlay = true } = options;
+    if (overlay) showBusy(label);
+    setButtonBusy(button, true);
+    try {
+      return await work();
+    } finally {
+      setButtonBusy(button, false);
+      if (overlay) hideBusy();
+    }
   }
 
   function debounce(fn, delay) {
@@ -318,17 +383,17 @@
       node.classList.toggle("is-active", key === name);
     });
     if (name === "dashboard") {
-      loadDashboard().catch(reportError);
+      runBusy(() => loadDashboard(), { label: "Chargement…" }).catch(reportError);
     } else if (name === "budgets") {
-      loadBudgets().catch(reportError);
+      runBusy(() => loadBudgets(), { label: "Chargement…" }).catch(reportError);
     } else if (name === "stats") {
-      loadStats().catch(reportError);
+      runBusy(() => loadStats(), { label: "Chargement…" }).catch(reportError);
     } else if (name === "scheduled") {
-      loadScheduledPage().catch(reportError);
+      runBusy(() => loadScheduledPage(), { label: "Chargement…" }).catch(reportError);
     } else if (name === "templates") {
-      loadTemplates().catch(reportError);
+      runBusy(() => loadTemplates(), { label: "Chargement…" }).catch(reportError);
     } else if (name === "goals") {
-      loadGoalsPage().catch(reportError);
+      runBusy(() => loadGoalsPage(), { label: "Chargement…" }).catch(reportError);
     }
   }
 
@@ -342,15 +407,18 @@
     state.dashboard.month = shiftMonth(state.dashboard.month, delta);
     updateMonthLabels();
     if (state.activeView === "budgets") {
-      loadBudgets().catch(reportError);
+      runBusy(() => loadBudgets(), { label: "Chargement…" }).catch(reportError);
     } else {
-      loadDashboard().catch(reportError);
+      runBusy(() => loadDashboard(), { label: "Chargement…" }).catch(reportError);
     }
   }
 
   function reportError(error) {
     if (error && error.locked) return;
-    showToast(error && error.message ? error.message : "Une erreur est survenue");
+    showToast(
+      error && error.message ? error.message : "Une erreur est survenue",
+      "error"
+    );
   }
 
   // -------------------------------------------------------------- categories
@@ -988,6 +1056,7 @@
   }
 
   function closeAccountDetail() {
+    clearAccountSelection({ render: false });
     state.accountDetail.id = null;
     state.accountDetail.forecast = null;
     showAccountMain();
@@ -1004,11 +1073,13 @@
       date_from: "",
       date_to: "",
       transactions: [],
+      dayBalances: {},
       total: 0,
       hasMore: false,
       forecast: null,
       forecastOpen: false,
       goalsOpen: false,
+      selection: null,
     });
     $("ad-q").value = "";
     $("ad-reconciled").value = "";
@@ -1017,12 +1088,13 @@
     $("ad-facts-details").open = false;
     $("ad-filters-panel").hidden = true;
     $("ad-filters-btn").setAttribute("aria-expanded", "false");
+    updateAccountBulkBar();
     updateAccountFiltersBadge();
     showAccountMain();
     $("accounts-overview").hidden = true;
     $("account-detail").hidden = false;
     window.scrollTo(0, 0);
-    await refreshAccountDetail();
+    await runBusy(() => refreshAccountDetail(), { label: "Chargement du compte…" });
   }
 
   function accountGoalsForDetail() {
@@ -1459,7 +1531,8 @@
         <strong class="${account.balance < 0 ? "expense" : ""}">${money(account.balance, account.currency)}</strong>`;
     }
     $("ad-gauge").innerHTML = accountGaugeHtml(account);
-    $("ad-month-panel").hidden = account.type === "pret";
+    $("ad-month-panel").hidden =
+      account.type === "pret" || account.type === "credit";
     $("ad-goal").hidden = account.type !== "epargne";
     const loanActions = $("ad-loan-actions");
     const repayDebt = primaryLinkedLoanDebt(account);
@@ -1676,6 +1749,22 @@
     }
   }
 
+  function summaryDeltaHtml(current, previous, currency, options = {}) {
+    const { invert = false } = options;
+    const delta = Number(current) - Number(previous);
+    if (Math.abs(delta) < 0.005) {
+      return `<small class="summary-delta flat">= 0</small>`;
+    }
+    const improved = invert ? delta < 0 : delta > 0;
+    const arrow = delta > 0 ? "↑" : "↓";
+    const sign = delta > 0 ? "+" : "−";
+    const cls = improved ? "up" : "down";
+    return `<small class="summary-delta ${cls}">${arrow} ${sign}${money(
+      Math.abs(delta),
+      currency
+    )}</small>`;
+  }
+
   async function loadAccountSummary() {
     const detail = state.accountDetail;
     const id = detail.id;
@@ -1684,56 +1773,184 @@
     if (detail.id !== id) return;
     const account = detailAccount();
     const currency = account ? account.currency : "EUR";
+    const prev = data.previous || { income: 0, expense: 0, net: 0 };
     $("ad-summary").innerHTML = `
-      <div class="summary-item"><span>Revenus</span><strong class="income">${money(data.income, currency)}</strong></div>
-      <div class="summary-item"><span>Dépenses</span><strong class="expense">${money(data.expense, currency)}</strong></div>
-      <div class="summary-item"><span>Résultat</span><strong class="${data.net < 0 ? "expense" : "income"}">${data.net > 0 ? "+" : ""}${money(data.net, currency)}</strong></div>`;
+      <div class="summary-item"><span>Revenus</span><strong class="income">${money(
+        data.income,
+        currency
+      )}</strong>${summaryDeltaHtml(data.income, prev.income, currency)}</div>
+      <div class="summary-item"><span>Dépenses</span><strong class="expense">${money(
+        data.expense,
+        currency
+      )}</strong>${summaryDeltaHtml(data.expense, prev.expense, currency, {
+        invert: true,
+      })}</div>
+      <div class="summary-item"><span>Résultat</span><strong class="${
+        data.net < 0 ? "expense" : "income"
+      }">${data.net > 0 ? "+" : ""}${money(
+      data.net,
+      currency
+    )}</strong>${summaryDeltaHtml(data.net, prev.net, currency)}</div>`;
   }
 
   async function loadAccountTransactions(reset = true) {
     const detail = state.accountDetail;
     const id = detail.id;
     const offset = reset ? 0 : detail.transactions.length;
+    const account = detailAccount();
+    const unscoped = account && account.type === "credit";
+    const monthBounds = monthRange(detail.month);
+    const dateFrom = detail.date_from || (unscoped ? "" : monthBounds.from);
+    const dateTo = detail.date_to || (unscoped ? "" : monthBounds.to);
     const data = await api(
       "api/transactions" +
         queryString({
           account_id: id,
           q: detail.q,
           reconciled: detail.reconciled,
-          date_from: detail.date_from,
-          date_to: detail.date_to,
+          date_from: dateFrom,
+          date_to: dateTo,
           limit: PAGE_SIZE,
           offset,
         })
     );
     if (detail.id !== id) return;
     detail.transactions = reset ? data.items : [...detail.transactions, ...data.items];
+    detail.dayBalances = reset
+      ? { ...(data.day_balances || {}) }
+      : { ...(detail.dayBalances || {}), ...(data.day_balances || {}) };
     detail.total = data.total;
     detail.hasMore = data.has_more;
     renderAccountTransactions();
   }
 
+  function txDaySepHtml(date, dayTotal, dayBalance, currency) {
+    const totalClass =
+      dayTotal > 0 ? "income" : dayTotal < 0 ? "expense" : "";
+    const totalText = `${dayTotal > 0 ? "+" : ""}${money(dayTotal, currency)}`;
+    const balanceText =
+      dayBalance == null
+        ? ""
+        : `<span class="tx-day-balance">Solde ${escapeHtml(
+            money(dayBalance, currency)
+          )}</span>`;
+    return `<div class="tx-day-sep" data-date="${escapeHtml(date)}">
+      <span class="tx-day-label">${escapeHtml(formatDateLong(date))}</span>
+      <span class="tx-day-meta">
+        <span class="tx-day-total ${totalClass}">${escapeHtml(totalText)}</span>
+        ${balanceText}
+      </span>
+    </div>`;
+  }
+
   function renderAccountTransactions() {
     const detail = state.accountDetail;
-    const filtered = Boolean(
-      detail.q || detail.reconciled || detail.date_from || detail.date_to
-    );
+    const account = detailAccount();
+    const currency = account ? account.currency : "EUR";
+    const unscoped = account && account.type === "credit";
+    const customDates = Boolean(detail.date_from || detail.date_to);
+    const filtered = Boolean(detail.q || detail.reconciled || customDates);
     if (!detail.transactions.length) {
       $("ad-tx-list").innerHTML = `<div class="empty">${
         filtered
           ? "Aucune transaction ne correspond à ces filtres."
-          : "Aucune transaction sur ce compte pour le moment."
+          : unscoped
+            ? "Aucune transaction."
+            : "Aucune transaction ce mois-ci."
       }</div>`;
       $("ad-count").textContent = "";
     } else {
-      $("ad-tx-list").innerHTML = detail.transactions
-        .map((tx) => transactionItemHtml(tx, true))
-        .join("");
+      const parts = [];
+      let currentDate = null;
+      let dayTotal = 0;
+      let dayStartIndex = 0;
+      const flushDay = (endIndex) => {
+        if (currentDate == null) return;
+        const balance = (detail.dayBalances || {})[currentDate];
+        const header = txDaySepHtml(currentDate, dayTotal, balance, currency);
+        const rows = detail.transactions
+          .slice(dayStartIndex, endIndex)
+          .map((tx) => transactionItemHtml(tx, true, true))
+          .join("");
+        parts.push(header + rows);
+      };
+      detail.transactions.forEach((tx, index) => {
+        if (tx.date !== currentDate) {
+          flushDay(index);
+          currentDate = tx.date;
+          dayTotal = 0;
+          dayStartIndex = index;
+        }
+        dayTotal += Number(tx.amount) || 0;
+      });
+      flushDay(detail.transactions.length);
+      $("ad-tx-list").innerHTML = parts.join("");
       $("ad-count").textContent = `${detail.total} transaction${detail.total > 1 ? "s" : ""}${
         filtered ? " (filtrées)" : ""
       }`;
     }
     $("ad-load-more").hidden = !detail.hasMore;
+    pruneAccountSelection();
+    updateAccountBulkBar();
+  }
+
+  function clearAccountSelection(options = {}) {
+    const { render = true } = options;
+    state.accountDetail.selection = null;
+    updateAccountBulkBar();
+    if (render && state.accountDetail.id) renderAccountTransactions();
+  }
+
+  function pruneAccountSelection() {
+    const sel = state.accountDetail.selection;
+    if (!sel) return;
+    const visible = new Set(state.accountDetail.transactions.map((tx) => tx.id));
+    for (const id of [...sel]) {
+      if (!visible.has(id)) sel.delete(id);
+    }
+    if (sel.size === 0) state.accountDetail.selection = null;
+  }
+
+  function enterAccountSelection(id) {
+    state.accountDetail.selection = new Set([id]);
+    updateAccountBulkBar();
+    renderAccountTransactions();
+  }
+
+  function toggleAccountSelection(id) {
+    const sel = state.accountDetail.selection;
+    if (!sel) return;
+    if (sel.has(id)) sel.delete(id);
+    else sel.add(id);
+    if (sel.size === 0) {
+      clearAccountSelection();
+      return;
+    }
+    updateAccountBulkBar();
+    renderAccountTransactions();
+  }
+
+  function updateAccountBulkBar() {
+    const sel = state.accountDetail.selection;
+    const bar = $("ad-bulk-bar");
+    const list = $("ad-tx-list");
+    if (!bar || !list) return;
+    if (!sel) {
+      bar.hidden = true;
+      list.classList.remove("is-selecting");
+      return;
+    }
+    bar.hidden = false;
+    list.classList.add("is-selecting");
+    const n = sel.size;
+    $("ad-bulk-count").textContent =
+      n <= 1 ? `${n} sélectionnée` : `${n} sélectionnées`;
+  }
+
+  function selectedAccountTransactions() {
+    const sel = state.accountDetail.selection;
+    if (!sel) return [];
+    return state.accountDetail.transactions.filter((tx) => sel.has(tx.id));
   }
 
   function updateAccountFiltersBadge() {
@@ -1753,6 +1970,7 @@
     detail.reconciled = $("ad-reconciled").value;
     detail.date_from = $("ad-from").value;
     detail.date_to = $("ad-to").value;
+    clearAccountSelection({ render: false });
     updateAccountFiltersBadge();
     loadAccountTransactions(true).catch(reportError);
   }
@@ -1779,7 +1997,7 @@
     }
     try {
       await api(`api/accounts/${account.id}`, { method: "DELETE" });
-      showToast("Compte supprimé");
+      showToast("Compte supprimé", "ok");
       if (state.accountDetail.id === account.id) closeAccountDetail();
       await refreshAll();
     } catch (error) {
@@ -1789,12 +2007,12 @@
 
   // ------------------------------------------------------------ transactions
 
-  function transactionItemHtml(tx, withActions) {
+  function transactionItemHtml(tx, withActions, forAccountDetail = false) {
     const isTransfer = tx.type === "transfer";
         const positive = tx.amount >= 0;
     const title = isTransfer
       ? tx.description || "Virement"
-      : tx.description || tx.category || "Sans description";
+      : tx.description || tx.category || "Sans libellé";
 
     let accountPart;
     if (isTransfer) {
@@ -1813,10 +2031,14 @@
     const labels = (tx.labels || []).map(labelChip).join("");
 
     const amountClass = isTransfer ? "transfer" : positive ? "income" : "expense";
+    const isSelected =
+      forAccountDetail &&
+      state.accountDetail.selection &&
+      state.accountDetail.selection.has(tx.id);
         return `
       <article class="item${withActions ? " tx-item" : ""}${
         withActions && tx.reconciled ? " is-reconciled" : ""
-      }" data-transaction-id="${tx.id}">
+      }${isSelected ? " is-selected" : ""}" data-transaction-id="${tx.id}">
         ${
           withActions
             ? `<button class="reconcile-btn" data-action="toggle-reconciled" type="button" aria-pressed="${
@@ -2011,6 +2233,8 @@
     $("transaction-date").required = !isTemplate;
     $("transaction-amount").required = !isTemplate;
     $("tx-amount-label").textContent = isTemplate ? "Montant (facultatif)" : "Montant";
+    $("tx-observation-field").hidden = isTemplate;
+    document.querySelector(".tx-attach-placeholder").hidden = isTemplate;
 
     $("transaction-dialog-title").textContent = isTemplate
       ? tx
@@ -2057,7 +2281,8 @@
     $("transaction-amount").value =
       tx && tx.amount !== null && tx.amount !== undefined ? Math.abs(tx.amount) : "";
     $("transaction-date").value = tx && tx.date ? tx.date : todayIso();
-    $("transaction-description").value = tx ? tx.description : "";
+    $("transaction-description").value = tx ? tx.description || "" : "";
+    $("transaction-notes").value = tx ? tx.notes || "" : "";
 
     state.selectedLabels = new Set(tx ? (tx.labels || []).map((l) => l.id) : []);
     renderTxLabelChips();
@@ -3058,6 +3283,15 @@
     });
   });
 
+  let txDetailContext = null;
+
+  $("btn-tx-detail-edit").addEventListener("click", () => {
+    const tx = txDetailContext && txDetailContext.tx;
+    if (!tx) return;
+    $("tx-detail-dialog").close();
+    editTransactionFromList(tx);
+  });
+
   // Keep the page from scrolling under an open modal (touch + mouse wheel).
   let dialogScrollY = 0;
   const syncDialogScrollLock = () => {
@@ -3147,7 +3381,10 @@
     applyFilters();
   });
   els.loadMore.addEventListener("click", () => {
-    loadTransactions(false).catch(reportError);
+    runBusy(() => loadTransactions(false), {
+      button: els.loadMore,
+      label: "Chargement…",
+    }).catch(reportError);
   });
 
   // Statistics page
@@ -3407,22 +3644,29 @@
       payload.loan_payment_account_id = payAccount ? Number(payAccount) : null;
       payload.initial_balance = -Math.abs(principal);
     }
+    const accountSubmit =
+      event.submitter || els.accountForm.querySelector('button[type="submit"]');
     try {
-      if (id) {
-        await api(`api/accounts/${id}`, {
-          method: "PUT",
-          body: JSON.stringify(payload),
-        });
-        showToast("Compte mis à jour");
-      } else {
-        await api("api/accounts", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        showToast("Compte créé");
-      }
-      els.accountDialog.close();
-      await refreshAll();
+      await runBusy(
+        async () => {
+          if (id) {
+            await api(`api/accounts/${id}`, {
+              method: "PUT",
+              body: JSON.stringify(payload),
+            });
+            showToast("Compte mis à jour", "ok");
+          } else {
+            await api("api/accounts", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            showToast("Compte créé", "ok");
+          }
+          els.accountDialog.close();
+          await refreshAll();
+        },
+        { button: accountSubmit, label: "Enregistrement…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -3453,14 +3697,21 @@
         category_id: !isTransfer && categoryValue ? Number(categoryValue) : null,
         label_ids: isTransfer ? [] : [...state.selectedLabels],
       };
+      const txSubmit =
+        event.submitter || els.transactionForm.querySelector('button[type="submit"]');
       try {
-        await api(templateId ? `api/templates/${templateId}` : "api/templates", {
-          method: templateId ? "PUT" : "POST",
-          body: JSON.stringify(templatePayload),
-        });
-        showToast(templateId ? "Modèle mis à jour" : "Modèle créé");
-        els.transactionDialog.close();
-        await loadTemplates();
+        await runBusy(
+          async () => {
+            await api(templateId ? `api/templates/${templateId}` : "api/templates", {
+              method: templateId ? "PUT" : "POST",
+              body: JSON.stringify(templatePayload),
+            });
+            showToast(templateId ? "Modèle mis à jour" : "Modèle créé", "ok");
+            els.transactionDialog.close();
+            await loadTemplates();
+          },
+          { button: txSubmit, label: "Enregistrement…" }
+        );
       } catch (error) {
         reportError(error);
       }
@@ -3472,26 +3723,34 @@
       to_account_id: isTransfer ? toAccountId : null,
       amount: Math.abs(Number($("transaction-amount").value || 0)),
       description: $("transaction-description").value.trim(),
+      notes: $("transaction-notes").value.trim(),
       category_id: !isTransfer && categoryValue ? Number(categoryValue) : null,
       label_ids: isTransfer ? [] : [...state.selectedLabels],
       date: $("transaction-date").value,
     };
+    const txSubmit =
+      event.submitter || els.transactionForm.querySelector('button[type="submit"]');
     try {
-      if (id) {
-        await api(`api/transactions/${id}`, {
-          method: "PUT",
-          body: JSON.stringify(payload),
-        });
-        showToast("Transaction mise à jour");
-      } else {
-        await api("api/transactions", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        showToast("Transaction créée");
-      }
-      els.transactionDialog.close();
-      await refreshAll();
+      await runBusy(
+        async () => {
+          if (id) {
+            await api(`api/transactions/${id}`, {
+              method: "PUT",
+              body: JSON.stringify(payload),
+            });
+            showToast("Transaction mise à jour", "ok");
+          } else {
+            await api("api/transactions", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            showToast("Transaction créée", "ok");
+          }
+          els.transactionDialog.close();
+          await refreshAll();
+        },
+        { button: txSubmit, label: "Enregistrement…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -3507,22 +3766,29 @@
       color: $("category-color").value,
       parent_id: parent ? Number(parent) : null,
     };
+    const categorySubmit =
+      event.submitter || els.categoryForm.querySelector('button[type="submit"]');
     try {
-      if (id) {
-        await api(`api/categories/${id}`, {
-          method: "PUT",
-          body: JSON.stringify(payload),
-        });
-        showToast("Catégorie mise à jour");
-      } else {
-        await api("api/categories", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        showToast("Catégorie créée");
-      }
-      els.categoryDialog.close();
-      await refreshAll();
+      await runBusy(
+        async () => {
+          if (id) {
+            await api(`api/categories/${id}`, {
+              method: "PUT",
+              body: JSON.stringify(payload),
+            });
+            showToast("Catégorie mise à jour", "ok");
+          } else {
+            await api("api/categories", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            showToast("Catégorie créée", "ok");
+          }
+          els.categoryDialog.close();
+          await refreshAll();
+        },
+        { button: categorySubmit, label: "Enregistrement…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -3547,22 +3813,29 @@
       return;
     }
     const query = queryString({ month: state.dashboard.month });
+    const budgetSubmit =
+      event.submitter || els.budgetForm.querySelector('button[type="submit"]');
     try {
-      if (id) {
-        await api(`api/budgets/${id}${query}`, {
-          method: "PUT",
-          body: JSON.stringify(payload),
-        });
-        showToast("Budget mis à jour");
-      } else {
-        await api(`api/budgets${query}`, {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        showToast("Budget créé");
-      }
-      els.budgetDialog.close();
-      await refreshAll();
+      await runBusy(
+        async () => {
+          if (id) {
+            await api(`api/budgets/${id}${query}`, {
+              method: "PUT",
+              body: JSON.stringify(payload),
+            });
+            showToast("Budget mis à jour", "ok");
+          } else {
+            await api(`api/budgets${query}`, {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            showToast("Budget créé", "ok");
+          }
+          els.budgetDialog.close();
+          await refreshAll();
+        },
+        { button: budgetSubmit, label: "Enregistrement…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -3582,7 +3855,7 @@
       if (!confirm(`Supprimer le budget « ${budget.name} » ?`)) return;
       try {
         await api(`api/budgets/${id}`, { method: "DELETE" });
-        showToast("Budget supprimé");
+        showToast("Budget supprimé", "ok");
         await refreshAll();
       } catch (error) {
         reportError(error);
@@ -3597,23 +3870,30 @@
       name: $("label-name").value.trim(),
       color: $("label-color").value,
     };
+    const labelSubmit =
+      event.submitter || els.labelForm.querySelector('button[type="submit"]');
     try {
-      if (id) {
-        await api(`api/labels/${id}`, {
-          method: "PUT",
-          body: JSON.stringify(payload),
-        });
-        showToast("Étiquette mise à jour");
-      } else {
-        await api("api/labels", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        showToast("Étiquette créée");
-      }
-      els.labelDialog.close();
-      await refreshAll();
-      } catch (error) {
+      await runBusy(
+        async () => {
+          if (id) {
+            await api(`api/labels/${id}`, {
+              method: "PUT",
+              body: JSON.stringify(payload),
+            });
+            showToast("Étiquette mise à jour", "ok");
+          } else {
+            await api("api/labels", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            showToast("Étiquette créée", "ok");
+          }
+          els.labelDialog.close();
+          await refreshAll();
+        },
+        { button: labelSubmit, label: "Enregistrement…" }
+      );
+    } catch (error) {
       reportError(error);
     }
   });
@@ -3818,9 +4098,13 @@
   });
   const changeAccountMonth = (delta) => {
     const account = detailAccount();
-    if (account && account.type === "pret") return;
+    if (account && (account.type === "pret" || account.type === "credit")) return;
+    clearAccountSelection({ render: false });
     state.accountDetail.month = shiftMonth(state.accountDetail.month, delta);
-    loadAccountSummary().catch(reportError);
+    runBusy(
+      () => Promise.all([loadAccountSummary(), loadAccountTransactions(true)]),
+      { label: "Chargement…" }
+    ).catch(reportError);
   };
   $("ad-prev").addEventListener("click", () => changeAccountMonth(-1));
   $("ad-next").addEventListener("click", () => changeAccountMonth(1));
@@ -3840,7 +4124,10 @@
     applyAccountFilters();
   });
   $("ad-load-more").addEventListener("click", () => {
-    loadAccountTransactions(false).catch(reportError);
+    runBusy(() => loadAccountTransactions(false), {
+      button: $("ad-load-more"),
+      label: "Chargement…",
+    }).catch(reportError);
   });
 
   // Edit / delete buttons shared by the transactions list and the account page.
@@ -3863,10 +4150,272 @@
 
   // ``list`` describes the list the handler is attached to: how to read its
   // transactions, redraw it, reload it and whether a pointage filter is active.
+  function updateTxDetailChrome() {
+    const ctx = txDetailContext;
+    const prevBtn = $("btn-tx-detail-prev");
+    const nextBtn = $("btn-tx-detail-next");
+    const reconcileBtn = $("btn-tx-detail-reconcile");
+    const matchBtn = $("btn-tx-detail-match");
+    if (!ctx || !ctx.tx) {
+      prevBtn.disabled = true;
+      nextBtn.disabled = true;
+      matchBtn.hidden = true;
+      return;
+    }
+    const list = ctx.get();
+    const index = list.findIndex((entry) => entry.id === ctx.tx.id);
+    prevBtn.disabled = index <= 0;
+    nextBtn.disabled = index < 0 || index >= list.length - 1;
+    reconcileBtn.textContent = ctx.tx.reconciled ? "Dépointer" : "Pointer";
+    matchBtn.hidden = Boolean(ctx.tx.scheduled_payment_id);
+  }
+
+  function openTransactionDetail(tx, list) {
+    if (list) {
+      txDetailContext = {
+        tx,
+        get: list.get,
+        render: list.render,
+        reload: list.reload,
+        filtered: list.filtered,
+      };
+    } else if (txDetailContext) {
+      txDetailContext.tx = tx;
+    } else {
+      txDetailContext = { tx, get: () => [tx], render: () => {}, reload: async () => {}, filtered: () => false };
+    }
+    $("tx-detail-id").value = String(tx.id);
+    const isTransfer = tx.type === "transfer";
+    const positive = tx.amount >= 0;
+    const typeLabel = isTransfer
+      ? "Virement"
+      : positive
+        ? "Recette"
+        : "Dépense";
+    const currency =
+      (state.accounts.find((account) => account.id === tx.account_id) || {})
+        .currency || "EUR";
+    let accountValue;
+    if (isTransfer) {
+      const peer = tx.peer_account_name || "?";
+      accountValue = positive
+        ? `${peer} → ${tx.account_name}`
+        : `${tx.account_name} → ${peer}`;
+    } else {
+      accountValue = tx.account_name || "—";
+    }
+    const labels = (tx.labels || []).map((label) => label.name).filter(Boolean);
+    const rows = [
+      ["Type", typeLabel],
+      ["Date", formatDate(tx.date)],
+      ["Montant", money(Math.abs(tx.amount), currency)],
+      ["Libellé", tx.description || "—"],
+      ["Compte", accountValue],
+    ];
+    if (tx.notes) {
+      rows.push(["Observation", tx.notes]);
+    }
+    if (!isTransfer) {
+      rows.push(["Catégorie", tx.category_name || tx.category || "—"]);
+      rows.push(["Étiquettes", labels.length ? labels.join(", ") : "—"]);
+    }
+    if (tx.scheduled_payment_id) {
+      rows.push(["Récurrente", tx.scheduled_name || "Paiement planifié"]);
+    }
+    rows.push(["Pointage", tx.reconciled ? "Pointée" : "Non pointée"]);
+    $("tx-detail-facts").innerHTML = rows
+      .map(
+        ([label, value]) =>
+          `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(String(value))}</dd></div>`
+      )
+      .join("");
+    updateTxDetailChrome();
+    const dialog = $("tx-detail-dialog");
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function matchScheduledCandidates(tx) {
+    const payments = state.scheduled.payments || [];
+    const amount = Math.abs(Number(tx.amount));
+    return payments
+      .filter(
+        (payment) =>
+          payment.active &&
+          payment.next_date &&
+          payment.type === tx.type
+      )
+      .map((payment) => {
+        let score = 0;
+        if (payment.account_id === tx.account_id) score += 2;
+        if (Math.abs(Number(payment.amount) - amount) < 0.02) score += 2;
+        else if (Math.abs(Number(payment.amount) - amount) / Math.max(amount, 1) < 0.1) {
+          score += 1;
+        }
+        return { payment, score };
+      })
+      .sort(
+        (a, b) =>
+          b.score - a.score || a.payment.name.localeCompare(b.payment.name, "fr")
+      )
+      .map((entry) => entry.payment);
+  }
+
+  async function openTxMatchScheduledDialog() {
+    const ctx = txDetailContext;
+    if (!ctx || !ctx.tx || ctx.tx.scheduled_payment_id) return;
+    const tx = ctx.tx;
+    state.scheduled.payments = await api("api/scheduled");
+    const candidates = matchScheduledCandidates(tx);
+    if (!candidates.length) {
+      showToast("Aucun paiement planifié correspondant");
+      return;
+    }
+    $("tx-match-transaction-id").value = String(tx.id);
+    $("tx-match-scheduled-select").innerHTML = candidates
+      .map((payment) => {
+        const currency =
+          payment.account_currency ||
+          (state.accounts.find((account) => account.id === payment.account_id) || {})
+            .currency ||
+          "EUR";
+        const meta = [
+          money(payment.amount, currency),
+          payment.next_date ? formatDate(payment.next_date) : null,
+          payment.account_name || null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return `<option value="${payment.id}">${escapeHtml(payment.name)} — ${escapeHtml(
+          meta
+        )}</option>`;
+      })
+      .join("");
+    $("tx-match-scheduled-dialog").showModal();
+  }
+
+  function shiftTxDetail(delta) {
+    const ctx = txDetailContext;
+    if (!ctx || !ctx.tx) return;
+    const list = ctx.get();
+    const index = list.findIndex((entry) => entry.id === ctx.tx.id);
+    if (index < 0) return;
+    const next = list[index + delta];
+    if (!next) return;
+    openTransactionDetail(next);
+  }
+
+  const openTransactionFromList = (tx, list) => {
+    openTransactionDetail(tx, list);
+  };
+
+  $("btn-tx-detail-prev").addEventListener("click", () => shiftTxDetail(-1));
+  $("btn-tx-detail-next").addEventListener("click", () => shiftTxDetail(1));
+  $("btn-tx-detail-match").addEventListener("click", () => {
+    openTxMatchScheduledDialog().catch(reportError);
+  });
+  $("tx-match-scheduled-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const transactionId = Number($("tx-match-transaction-id").value);
+    const scheduledId = Number($("tx-match-scheduled-select").value);
+    if (!transactionId || !scheduledId) return;
+    const submit =
+      event.submitter ||
+      $("tx-match-scheduled-form").querySelector('button[type="submit"]');
+    try {
+      await runBusy(
+        async () => {
+          const result = await api(`api/scheduled/${scheduledId}/match`, {
+            method: "POST",
+            body: JSON.stringify({ transaction_id: transactionId }),
+          });
+          showToast(
+            result.debt_repayment
+              ? "Rapprochée (remboursement enregistré)"
+              : "Opération rapprochée",
+            "ok"
+          );
+          $("tx-match-scheduled-dialog").close();
+          const updated = result.transaction;
+          await refreshAll();
+          if (txDetailContext) {
+            const list = txDetailContext.get();
+            const idx = list.findIndex((entry) => entry.id === updated.id);
+            const next = idx >= 0 ? list[idx] : updated;
+            openTransactionDetail(next);
+          }
+        },
+        { button: submit, label: "Rapprochement…" }
+      );
+    } catch (error) {
+      reportError(error);
+    }
+  });
+  $("btn-tx-detail-reconcile").addEventListener("click", async () => {
+    const ctx = txDetailContext;
+    if (!ctx || !ctx.tx) return;
+    const tx = ctx.tx;
+    const button = $("btn-tx-detail-reconcile");
+    try {
+      await runBusy(
+        async () => {
+          const updated = await api(`api/transactions/${tx.id}/reconciled`, {
+            method: "PUT",
+            body: JSON.stringify({ reconciled: !tx.reconciled }),
+          });
+          tx.reconciled = updated.reconciled;
+          showToast(updated.reconciled ? "Pointée" : "Dépointée", "ok");
+          if (ctx.filtered()) {
+            await ctx.reload();
+            const refreshed = ctx.get().find((entry) => entry.id === tx.id);
+            if (refreshed) {
+              openTransactionDetail(refreshed);
+            } else {
+              $("tx-detail-dialog").close();
+              showToast("Opération hors filtre après pointage");
+            }
+          } else {
+            ctx.render();
+            openTransactionDetail(tx);
+          }
+        },
+        { button, overlay: false }
+      );
+    } catch (error) {
+      reportError(error);
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    const dialog = $("tx-detail-dialog");
+    if (!dialog.open) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const tag = (event.target && event.target.tagName) || "";
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+    event.preventDefault();
+    shiftTxDetail(event.key === "ArrowLeft" ? -1 : 1);
+  });
+
+  const editTransactionFromList = (tx) => {
+    if (
+      tx.reconciled &&
+      !confirm("Cette opération est pointée. La modifier quand même ?")
+    ) {
+      return;
+    }
+    openTransactionDialog(tx);
+  };
+
   const handleTransactionClick = (list) => async (event) => {
     const getTransactions = list.get;
     const button = event.target.closest("button[data-action]");
-    if (!button) return;
+    if (!button) {
+      const item = event.target.closest("[data-transaction-id]");
+      if (!item || !item.classList.contains("tx-item")) return;
+      const id = Number(item.dataset.transactionId);
+      const tx = getTransactions().find((entry) => entry.id === id);
+      if (!tx) return;
+      openTransactionFromList(tx, list);
+      return;
+    }
     if (button.dataset.action === "tx-menu") {
       const menu = button.parentElement.querySelector(".menu");
       closeTxMenus(menu);
@@ -3886,17 +4435,22 @@
     if (!tx) return;
     if (button.dataset.action === "toggle-reconciled") {
       try {
-        const updated = await api(`api/transactions/${id}/reconciled`, {
-          method: "PUT",
-          body: JSON.stringify({ reconciled: !tx.reconciled }),
-        });
-        tx.reconciled = updated.reconciled;
-        if (list.filtered()) {
-          // The row may no longer match the Pointées / Non pointées filter.
-          await list.reload();
-        } else {
-          list.render();
-        }
+        await runBusy(
+          async () => {
+            const updated = await api(`api/transactions/${id}/reconciled`, {
+              method: "PUT",
+              body: JSON.stringify({ reconciled: !tx.reconciled }),
+            });
+            tx.reconciled = updated.reconciled;
+            showToast(updated.reconciled ? "Pointée" : "Dépointée", "ok");
+            if (list.filtered()) {
+              await list.reload();
+            } else {
+              list.render();
+            }
+          },
+          { button, overlay: false }
+        );
       } catch (error) {
         reportError(error);
       }
@@ -3926,7 +4480,7 @@
             label_ids: isTransfer ? [] : (tx.labels || []).map((label) => label.id),
           }),
         });
-        showToast("Modèle enregistré");
+        showToast("Modèle enregistré", "ok");
         await loadTemplates();
       } catch (error) {
         reportError(error);
@@ -3934,13 +4488,7 @@
       return;
     }
     if (button.dataset.action === "edit-transaction") {
-      if (
-        tx.reconciled &&
-        !confirm("Cette opération est pointée. La modifier quand même ?")
-      ) {
-        return;
-      }
-      openTransactionDialog(tx);
+      editTransactionFromList(tx);
       return;
     }
     if (button.dataset.action === "delete-transaction") {
@@ -3952,7 +4500,7 @@
       if (!confirm(message)) return;
       try {
         await api(`api/transactions/${id}`, { method: "DELETE" });
-        showToast("Transaction supprimée");
+        showToast("Transaction supprimée", "ok");
         await refreshAll();
       } catch (error) {
         reportError(error);
@@ -3969,15 +4517,254 @@
       filtered: () => Boolean(state.filters.reconciled),
     })
   );
+
+  const accountTxClick = handleTransactionClick({
+    get: () => state.accountDetail.transactions,
+    render: renderAccountTransactions,
+    reload: () => loadAccountTransactions(true),
+    filtered: () => Boolean(state.accountDetail.reconciled),
+  });
+
+  const LONG_PRESS_MS = 450;
+  let adLongPressTimer = null;
+  let adLongPressId = null;
+  let adLongPressX = 0;
+  let adLongPressY = 0;
+  let adSuppressClick = false;
+
+  function clearAdLongPress() {
+    if (adLongPressTimer) {
+      clearTimeout(adLongPressTimer);
+      adLongPressTimer = null;
+    }
+    adLongPressId = null;
+  }
+
   $("ad-tx-list").addEventListener(
-    "click",
-    handleTransactionClick({
-      get: () => state.accountDetail.transactions,
-      render: renderAccountTransactions,
-      reload: () => loadAccountTransactions(true),
-      filtered: () => Boolean(state.accountDetail.reconciled),
-    })
+    "pointerdown",
+    (event) => {
+      if (state.accountDetail.selection) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (event.target.closest("button")) return;
+      const item = event.target.closest("[data-transaction-id].tx-item");
+      if (!item) return;
+      clearAdLongPress();
+      adLongPressId = Number(item.dataset.transactionId);
+      adLongPressX = event.clientX;
+      adLongPressY = event.clientY;
+      adLongPressTimer = setTimeout(() => {
+        adLongPressTimer = null;
+        const id = adLongPressId;
+        adLongPressId = null;
+        if (!id) return;
+        adSuppressClick = true;
+        enterAccountSelection(id);
+        if (navigator.vibrate) navigator.vibrate(12);
+        setTimeout(() => {
+          adSuppressClick = false;
+        }, 500);
+      }, LONG_PRESS_MS);
+    },
+    { passive: true }
   );
+  $("ad-tx-list").addEventListener("pointerup", clearAdLongPress, { passive: true });
+  $("ad-tx-list").addEventListener("pointercancel", clearAdLongPress, {
+    passive: true,
+  });
+  $("ad-tx-list").addEventListener(
+    "pointermove",
+    (event) => {
+      if (!adLongPressTimer) return;
+      const dx = event.clientX - adLongPressX;
+      const dy = event.clientY - adLongPressY;
+      if (dx * dx + dy * dy > 64) clearAdLongPress();
+    },
+    { passive: true }
+  );
+  $("ad-tx-list").addEventListener("contextmenu", (event) => {
+    if (event.target.closest("[data-transaction-id].tx-item")) {
+      event.preventDefault();
+    }
+  });
+
+  $("ad-tx-list").addEventListener("click", (event) => {
+    if (adSuppressClick) {
+      adSuppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (state.accountDetail.selection) {
+      if (event.target.closest("button")) return;
+      const item = event.target.closest("[data-transaction-id].tx-item");
+      if (!item) return;
+      toggleAccountSelection(Number(item.dataset.transactionId));
+      return;
+    }
+    accountTxClick(event);
+  });
+
+  async function bulkSetReconciled(reconciled) {
+    const txs = selectedAccountTransactions();
+    if (!txs.length) return;
+    const button = reconciled ? $("ad-bulk-reconcile") : $("ad-bulk-unreconcile");
+    try {
+      await runBusy(
+        async () => {
+          for (const tx of txs) {
+            if (Boolean(tx.reconciled) === reconciled) continue;
+            const updated = await api(`api/transactions/${tx.id}/reconciled`, {
+              method: "PUT",
+              body: JSON.stringify({ reconciled }),
+            });
+            tx.reconciled = updated.reconciled;
+          }
+          showToast(
+            reconciled
+              ? txs.length > 1
+                ? `${txs.length} opérations pointées`
+                : "Opération pointée"
+              : txs.length > 1
+                ? `${txs.length} opérations dépointées`
+                : "Opération dépointée",
+            "ok"
+          );
+          clearAccountSelection({ render: false });
+          await refreshAccountDetail();
+        },
+        { button, label: reconciled ? "Pointage…" : "Dépointage…" }
+      );
+    } catch (error) {
+      reportError(error);
+    }
+  }
+
+  function openBulkCategoryDialog() {
+    const txs = selectedAccountTransactions();
+    if (!txs.length) return;
+    if (txs.some((tx) => tx.type === "transfer")) {
+      showToast("Impossible : la sélection contient un virement");
+      return;
+    }
+    const types = new Set(txs.map((tx) => tx.type));
+    if (types.size !== 1) {
+      showToast("Impossible : mélange de dépenses et de recettes");
+      return;
+    }
+    const type = [...types][0];
+    setSelectOptions(
+      $("ad-bulk-category-select"),
+      '<option value="">Aucune catégorie</option>' + categoryOptionsForType(type),
+      ""
+    );
+    $("ad-bulk-category-hint").textContent = `Appliquer une catégorie à ${
+      txs.length
+    } ${type === "expense" ? "dépense" : "recette"}${txs.length > 1 ? "s" : ""}.`;
+    $("ad-bulk-category-dialog").showModal();
+  }
+
+  async function applyBulkCategory(categoryId) {
+    const txs = selectedAccountTransactions().filter(
+      (tx) => tx.type !== "transfer"
+    );
+    if (!txs.length) return;
+    try {
+      await runBusy(
+        async () => {
+          for (const tx of txs) {
+            await api(`api/transactions/${tx.id}`, {
+              method: "PUT",
+              body: JSON.stringify({
+                type: tx.type,
+                account_id: tx.account_id,
+                to_account_id: null,
+                amount: Math.abs(Number(tx.amount)),
+                description: tx.description || "",
+                notes: tx.notes || "",
+                category_id: categoryId,
+                label_ids: (tx.labels || []).map((label) => label.id),
+                date: tx.date,
+              }),
+            });
+          }
+          showToast(
+            txs.length > 1
+              ? `Catégorie mise à jour sur ${txs.length} opérations`
+              : "Catégorie mise à jour",
+            "ok"
+          );
+          clearAccountSelection({ render: false });
+          await refreshAccountDetail();
+        },
+        {
+          button: $("ad-bulk-category-form").querySelector('button[type="submit"]'),
+          label: "Mise à jour…",
+        }
+      );
+    } catch (error) {
+      reportError(error);
+    }
+  }
+
+  async function bulkDeleteSelected() {
+    const txs = selectedAccountTransactions();
+    if (!txs.length) return;
+    const n = txs.length;
+    const label = n > 1 ? `${n} opérations` : "cette opération";
+    if (
+      !confirm(
+        `Supprimer ${label} sélectionnée${n > 1 ? "s" : ""} ?`
+      )
+    ) {
+      return;
+    }
+    if (
+      !confirm(
+        `Confirmer la suppression définitive de ${n} opération${
+          n > 1 ? "s" : ""
+        } ? Cette action est irréversible.`
+      )
+    ) {
+      return;
+    }
+    try {
+      await runBusy(
+        async () => {
+          for (const tx of txs) {
+            await api(`api/transactions/${tx.id}`, { method: "DELETE" });
+          }
+          showToast(
+            n > 1 ? `${n} opérations supprimées` : "Opération supprimée",
+            "ok"
+          );
+          clearAccountSelection({ render: false });
+          await refreshAll();
+        },
+        { button: $("ad-bulk-delete"), label: "Suppression…" }
+      );
+    } catch (error) {
+      reportError(error);
+    }
+  }
+
+  $("ad-bulk-cancel").addEventListener("click", () => clearAccountSelection());
+  $("ad-bulk-reconcile").addEventListener("click", () => {
+    bulkSetReconciled(true).catch(reportError);
+  });
+  $("ad-bulk-unreconcile").addEventListener("click", () => {
+    bulkSetReconciled(false).catch(reportError);
+  });
+  $("ad-bulk-category").addEventListener("click", openBulkCategoryDialog);
+  $("ad-bulk-delete").addEventListener("click", () => {
+    bulkDeleteSelected().catch(reportError);
+  });
+  $("ad-bulk-category-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const raw = $("ad-bulk-category-select").value;
+    const categoryId = raw ? Number(raw) : null;
+    $("ad-bulk-category-dialog").close();
+    applyBulkCategory(categoryId).catch(reportError);
+  });
 
   ["categories-expense", "categories-income"].forEach((containerId) => {
     $(containerId).addEventListener("click", async (event) => {
@@ -4004,7 +4791,7 @@
         }
         try {
           await api(`api/categories/${id}`, { method: "DELETE" });
-          showToast("Catégorie supprimée");
+          showToast("Catégorie supprimée", "ok");
           await refreshAll();
         } catch (error) {
           reportError(error);
@@ -4027,7 +4814,7 @@
       if (!confirm(`Supprimer l’étiquette « ${label.name} » ?`)) return;
       try {
         await api(`api/labels/${id}`, { method: "DELETE" });
-        showToast("Étiquette supprimée");
+        showToast("Étiquette supprimée", "ok");
         await refreshAll();
       } catch (error) {
         reportError(error);
@@ -4154,6 +4941,76 @@
     return status;
   }
 
+  const THEME_KEY = "wallet-theme";
+  const ACCENT_KEY = "wallet-accent";
+  const THEME_VALUES = new Set(["auto", "light", "dark"]);
+  const ACCENT_VALUES = new Set(["green", "pink", "blue", "orange", "red"]);
+
+  function getThemePref() {
+    try {
+      const value = localStorage.getItem(THEME_KEY) || "auto";
+      return THEME_VALUES.has(value) ? value : "auto";
+    } catch (_error) {
+      return "auto";
+    }
+  }
+
+  function getAccentPref() {
+    try {
+      const value = localStorage.getItem(ACCENT_KEY) || "green";
+      return ACCENT_VALUES.has(value) ? value : "green";
+    } catch (_error) {
+      return "green";
+    }
+  }
+
+  function resolveTheme(pref) {
+    if (pref === "light" || pref === "dark") return pref;
+    return window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  }
+
+  function applyTheme(pref = getThemePref()) {
+    const resolved = resolveTheme(pref);
+    document.documentElement.setAttribute("data-theme", resolved);
+  }
+
+  function applyAccent(pref = getAccentPref()) {
+    document.documentElement.setAttribute("data-accent", pref);
+  }
+
+  function setThemePref(pref) {
+    const value = THEME_VALUES.has(pref) ? pref : "auto";
+    try {
+      localStorage.setItem(THEME_KEY, value);
+    } catch (_error) {
+      /* ignore quota / private mode */
+    }
+    applyTheme(value);
+  }
+
+  function setAccentPref(pref) {
+    const value = ACCENT_VALUES.has(pref) ? pref : "green";
+    try {
+      localStorage.setItem(ACCENT_KEY, value);
+    } catch (_error) {
+      /* ignore quota / private mode */
+    }
+    applyAccent(value);
+  }
+
+  function syncInterfaceControls() {
+    const theme = getThemePref();
+    const accent = getAccentPref();
+    document.querySelectorAll('input[name="settings-theme"]').forEach((input) => {
+      input.checked = input.value === theme;
+    });
+    document.querySelectorAll('input[name="settings-accent"]').forEach((input) => {
+      input.checked = input.value === accent;
+    });
+  }
+
   function renderSettings() {
     fillTimeoutSelects();
     $("lock-setup-form").hidden = lock.enabled;
@@ -4165,7 +5022,33 @@
     );
     $("lock-manage").querySelector("details").open = false;
     $("security-state").textContent = lock.enabled ? "(activé)" : "(désactivé)";
+    syncInterfaceControls();
   }
+
+  document.querySelectorAll('input[name="settings-theme"]').forEach((input) => {
+    input.addEventListener("change", () => {
+      if (input.checked) setThemePref(input.value);
+    });
+  });
+
+  document.querySelectorAll('input[name="settings-accent"]').forEach((input) => {
+    input.addEventListener("change", () => {
+      if (input.checked) setAccentPref(input.value);
+    });
+  });
+
+  const systemThemeMq = window.matchMedia("(prefers-color-scheme: dark)");
+  const onSystemThemeChange = () => {
+    if (getThemePref() === "auto") applyTheme("auto");
+  };
+  if (systemThemeMq.addEventListener) {
+    systemThemeMq.addEventListener("change", onSystemThemeChange);
+  } else if (systemThemeMq.addListener) {
+    systemThemeMq.addListener(onSystemThemeChange);
+  }
+
+  applyTheme();
+  applyAccent();
 
   // Security (lock) lives in the settings menu, on its own page.
   $("btn-open-security").addEventListener("click", () => {
@@ -4213,7 +5096,10 @@
 
   $("btn-backup-export").addEventListener("click", async () => {
     try {
-      const backup = await api("api/backup/export");
+      const backup = await runBusy(
+        () => api("api/backup/export"),
+        { button: $("btn-backup-export"), label: "Export…" }
+      );
       const now = new Date();
       const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       const filename = `ha-finances-backup-${date}.json`;
@@ -4228,7 +5114,7 @@
       link.click();
       link.remove();
       URL.revokeObjectURL(href);
-      showToast("Export JSON téléchargé");
+      showToast("Export JSON téléchargé", "ok");
     } catch (error) {
       reportError(error);
     }
@@ -4247,15 +5133,20 @@
     );
     if (!confirmed) return;
     try {
-      const text = await file.text();
-      const payload = JSON.parse(text);
-      await api("api/backup/import", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      showToast("Import JSON terminé");
-      $("settings-dialog").close();
-      await refreshAll();
+      await runBusy(
+        async () => {
+          const text = await file.text();
+          const payload = JSON.parse(text);
+          await api("api/backup/import", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          showToast("Import JSON terminé", "ok");
+          $("settings-dialog").close();
+          await refreshAll();
+        },
+        { button: $("btn-backup-import"), label: "Import…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -4290,8 +5181,22 @@
     ).map((input) => Number(input.value));
   }
 
+  function selectedCsvTransfersMissingPeer() {
+    return Array.from(
+      document.querySelectorAll(
+        "#csv-preview-body input.csv-row-check:checked"
+      )
+    ).some((input) => {
+      const select = document.querySelector(
+        `#csv-preview-body select.csv-transfer-account[data-index="${input.value}"]`
+      );
+      return select && !select.value;
+    });
+  }
+
   function updateCsvCommitState() {
     const selected = selectedCsvIndexes().length;
+    const missingPeer = selectedCsvTransfersMissingPeer();
     const dupTotal = csvImport.previewRows.filter((row) =>
       isCsvDuplicateStatus(row.status)
     ).length;
@@ -4301,13 +5206,20 @@
       )
     ).length;
     const okCount = csvImport.previewRows.filter((row) => row.status === "ok").length;
+    const transferCount = csvImport.previewRows.filter(
+      (row) => row.transfer_suggested && row.status === "ok"
+    ).length;
     const errorCount = csvImport.previewRows.filter(
       (row) => row.status === "error"
     ).length;
     $("csv-import-summary").hidden = false;
+    const transferBit =
+      transferCount > 0
+        ? ` · ${transferCount} virement${transferCount > 1 ? "s" : ""}`
+        : "";
     $("csv-import-summary").textContent =
-      `${okCount} OK · ${dupTotal} doublon${dupTotal > 1 ? "s" : ""} (${dupSelected} sélectionné${dupSelected > 1 ? "s" : ""}) · ${errorCount} erreur${errorCount > 1 ? "s" : ""} · ${selected} à importer`;
-    $("btn-csv-commit").disabled = selected === 0;
+      `${okCount} OK${transferBit} · ${dupTotal} doublon${dupTotal > 1 ? "s" : ""} (${dupSelected} sélectionné${dupSelected > 1 ? "s" : ""}) · ${errorCount} erreur${errorCount > 1 ? "s" : ""} · ${selected} à importer`;
+    $("btn-csv-commit").disabled = selected === 0 || missingPeer;
     $("btn-csv-commit").textContent =
       selected > 0
         ? `Importer ${selected} ligne${selected > 1 ? "s" : ""}`
@@ -4331,11 +5243,16 @@
   function setCsvBusy(busy, label) {
     $("btn-csv-pick-file").disabled = busy;
     $("btn-csv-preview").disabled = busy || !csvImport.content;
+    $("btn-csv-preview").classList.toggle("is-busy", busy);
     const selected = selectedCsvIndexes().length;
     $("btn-csv-commit").disabled = busy || selected === 0;
+    $("btn-csv-commit").classList.toggle("is-busy", busy);
     if (busy) {
+      showBusy(label || "Chargement…");
       $("csv-import-summary").hidden = false;
       $("csv-import-summary").textContent = label || "Chargement…";
+    } else {
+      hideBusy();
     }
   }
 
@@ -4389,6 +5306,7 @@
       description: $("csv-map-description").value,
       category: $("csv-map-category").value || null,
       type: $("csv-map-type").value || null,
+      to_account: $("csv-map-to-account").value || null,
     };
     if (split) {
       mapping.debit = $("csv-map-debit").value || null;
@@ -4402,7 +5320,24 @@
     return mapping;
   }
 
+  function collectCsvRowOverrides() {
+    return Array.from(
+      document.querySelectorAll("#csv-preview-body select.csv-transfer-account")
+    )
+      .map((select) => {
+        const index = Number(select.dataset.index);
+        const value = select.value;
+        return {
+          index,
+          to_account_id: value ? Number(value) : null,
+          as_transfer: true,
+        };
+      })
+      .filter((entry) => entry.index);
+  }
+
   function buildCsvPayload(includeIndexes) {
+    const defaultTransfer = $("csv-import-transfer-account").value;
     const payload = {
       content: csvImport.content,
       account_id: Number($("csv-import-account").value),
@@ -4412,6 +5347,10 @@
         decimal: $("csv-import-decimal").value,
         date_format: $("csv-import-date-format").value,
       },
+      default_transfer_account_id: defaultTransfer
+        ? Number(defaultTransfer)
+        : null,
+      row_overrides: collectCsvRowOverrides(),
     };
     if (includeIndexes) {
       payload.import_indexes = selectedCsvIndexes();
@@ -4420,11 +5359,70 @@
   }
 
   function csvStatusLabel(row) {
+    if (row.transfer_suggested && row.status === "ok") {
+      return row.to_account_id
+        ? "Virement détecté"
+        : "Virement — compte ?";
+    }
     if (row.status === "ok") return "OK";
     if (row.status === "duplicate_in_file") return "Doublon fichier";
     if (row.status === "duplicate_in_db") return "Déjà en base";
     if (row.status === "duplicate") return "Doublon";
     return row.message || "Erreur";
+  }
+
+  function csvTransferAccountOptions(selectedId) {
+    const importId = Number($("csv-import-account").value);
+    const importAccount = state.accounts.find(
+      (account) => account.id === importId
+    );
+    const currency = importAccount ? importAccount.currency : null;
+    const options = state.accounts.filter(
+      (account) =>
+        !account.archived &&
+        account.id !== importId &&
+        (!currency || account.currency === currency)
+    );
+    return (
+      `<option value="">Choisir…</option>` +
+      options
+        .map(
+          (account) =>
+            `<option value="${account.id}" ${
+              selectedId && Number(selectedId) === account.id ? "selected" : ""
+            }>${escapeHtml(account.name)}</option>`
+        )
+        .join("")
+    );
+  }
+
+  function fillCsvTransferDefaultSelect() {
+    const importId = Number($("csv-import-account").value);
+    const previous = $("csv-import-transfer-account").value;
+    const importAccount = state.accounts.find(
+      (account) => account.id === importId
+    );
+    const currency = importAccount ? importAccount.currency : null;
+    const options = state.accounts.filter(
+      (account) =>
+        !account.archived &&
+        account.id !== importId &&
+        (!currency || account.currency === currency)
+    );
+    $("csv-import-transfer-account").innerHTML =
+      `<option value="">—</option>` +
+      options
+        .map(
+          (account) =>
+            `<option value="${account.id}">${escapeHtml(account.name)}</option>`
+        )
+        .join("");
+    if (
+      previous &&
+      options.some((account) => String(account.id) === String(previous))
+    ) {
+      $("csv-import-transfer-account").value = previous;
+    }
   }
 
   function renderCsvPreview(preview) {
@@ -4436,9 +5434,16 @@
       const importable = isCsvImportableStatus(row.status);
       const checked = row.status === "ok";
       const dup = isCsvDuplicateStatus(row.status);
-      const statusClass = isCsvDuplicateStatus(row.status)
-        ? "status-duplicate"
-        : `status-${row.status}`;
+      const statusClass = row.transfer_suggested
+        ? "status-transfer"
+        : isCsvDuplicateStatus(row.status)
+          ? "status-duplicate"
+          : `status-${row.status}`;
+      const transferCell = row.transfer_suggested
+        ? `<select class="csv-transfer-account" data-index="${row.index}">${csvTransferAccountOptions(
+            row.to_account_id
+          )}</select>`
+        : "—";
       tr.innerHTML = `
         <td>${
           importable
@@ -4448,9 +5453,10 @@
         <td>${row.index}</td>
         <td class="${statusClass}">${escapeHtml(csvStatusLabel(row))}</td>
         <td>${row.date || "—"}</td>
-        <td>${row.type || "—"}</td>
+        <td>${row.transfer_suggested ? "virement" : row.type || "—"}</td>
         <td>${row.amount != null ? row.amount : "—"}</td>
         <td>${escapeHtml(row.description || "—")}</td>
+        <td>${transferCell}</td>
       `;
       body.appendChild(tr);
     });
@@ -4474,6 +5480,7 @@
           `<option value="${account.id}">${escapeHtml(account.name)}</option>`
       )
       .join("");
+    fillCsvTransferDefaultSelect();
     csvImport.content = "";
     csvImport.headers = [];
     csvImport.previewRows = [];
@@ -4532,7 +5539,7 @@
       link.click();
       link.remove();
       URL.revokeObjectURL(href);
-      showToast("Export CSV téléchargé");
+      showToast("Export CSV téléchargé", "ok");
     } catch (error) {
       reportError(error);
     }
@@ -4574,6 +5581,7 @@
       fillCsvColumnSelect($("csv-map-debit"), headers, true);
       fillCsvColumnSelect($("csv-map-credit"), headers, true);
       fillCsvColumnSelect($("csv-map-type"), headers, true);
+      fillCsvColumnSelect($("csv-map-to-account"), headers, true);
       fillCsvColumnSelect($("csv-map-category"), headers, true);
 
       const suggested = inspected.suggested_mapping;
@@ -4583,6 +5591,9 @@
         $("csv-map-description").value = suggested.description;
         $("csv-map-amount").value = suggested.amount;
         if (suggested.type) $("csv-map-type").value = suggested.type;
+        if (suggested.to_account) {
+          $("csv-map-to-account").value = suggested.to_account;
+        }
         if (suggested.category) $("csv-map-category").value = suggested.category;
         $("csv-import-date-format").value = "YYYY-MM-DD";
         $("csv-import-decimal").value = ".";
@@ -4629,6 +5640,7 @@
       $("btn-csv-commit").disabled = true;
       $("btn-csv-preview").disabled = false;
       $("btn-csv-pick-file").disabled = false;
+      showToast("Fichier analysé", "ok");
     } catch (error) {
       csvImport.content = "";
       csvImport.previewRows = [];
@@ -4643,6 +5655,8 @@
           ? error.message
           : "Impossible de lire ce fichier CSV";
       reportError(error);
+    } finally {
+      setCsvBusy(false);
     }
   });
 
@@ -4650,8 +5664,16 @@
     $("csv-import-file").click();
   });
 
+  $("csv-import-account").addEventListener("change", () => {
+    fillCsvTransferDefaultSelect();
+  });
+
   $("csv-preview-body").addEventListener("change", (event) => {
-    if (event.target && event.target.classList.contains("csv-row-check")) {
+    if (
+      event.target &&
+      (event.target.classList.contains("csv-row-check") ||
+        event.target.classList.contains("csv-transfer-account"))
+    ) {
       updateCsvCommitState();
     }
   });
@@ -4683,11 +5705,14 @@
         body: JSON.stringify(buildCsvPayload(false)),
       });
       renderCsvPreview(preview);
+      showToast("Aperçu prêt", "ok");
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setCsvBusy(false);
+      updateCsvCommitState();
       $("btn-csv-pick-file").disabled = false;
       $("btn-csv-preview").disabled = false;
-    } catch (error) {
-      setCsvBusy(false);
-      reportError(error);
     }
   });
 
@@ -4704,12 +5729,16 @@
         method: "POST",
         body: JSON.stringify(buildCsvPayload(true)),
       });
-      showToast(`${result.imported} opération${result.imported > 1 ? "s" : ""} importée${result.imported > 1 ? "s" : ""}`);
+      showToast(
+        `${result.imported} opération${result.imported > 1 ? "s" : ""} importée${result.imported > 1 ? "s" : ""}`,
+        "ok"
+      );
       $("csv-import-dialog").close();
       await refreshAll();
     } catch (error) {
-      setCsvBusy(false);
       reportError(error);
+    } finally {
+      setCsvBusy(false);
     }
   });
 
@@ -4720,20 +5749,27 @@
       showToast("Les mots de passe ne correspondent pas");
       return;
     }
+    const lockSubmit =
+      event.submitter || $("lock-setup-form").querySelector('button[type="submit"]');
     try {
-      const result = await api("api/auth/setup", {
-        method: "POST",
-        body: JSON.stringify({
-          password,
-          timeout_minutes: Number($("lock-setup-timeout").value),
-        }),
-      });
-      setToken(result.token);
-      lock.enabled = true;
-      lock.timeoutMinutes = result.timeout_minutes;
-      startInactivityWatch();
-      renderSettings();
-      showToast("Verrouillage activé");
+      await runBusy(
+        async () => {
+          const result = await api("api/auth/setup", {
+            method: "POST",
+            body: JSON.stringify({
+              password,
+              timeout_minutes: Number($("lock-setup-timeout").value),
+            }),
+          });
+          setToken(result.token);
+          lock.enabled = true;
+          lock.timeoutMinutes = result.timeout_minutes;
+          startInactivityWatch();
+          renderSettings();
+          showToast("Verrouillage activé", "ok");
+        },
+        { button: lockSubmit, label: "Activation…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -4751,14 +5787,24 @@
       timeout_minutes: Number($("lock-change-timeout").value),
     };
     if (newPassword) body.new_password = newPassword;
+    const changeSubmit =
+      event.submitter || $("lock-change-form").querySelector('button[type="submit"]');
     try {
-      const result = await api("api/auth/settings", {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
-      lock.timeoutMinutes = result.timeout_minutes;
-      renderSettings();
-      showToast(newPassword ? "Mot de passe modifié" : "Réglages enregistrés");
+      await runBusy(
+        async () => {
+          const result = await api("api/auth/settings", {
+            method: "POST",
+            body: JSON.stringify(body),
+          });
+          lock.timeoutMinutes = result.timeout_minutes;
+          renderSettings();
+          showToast(
+            newPassword ? "Mot de passe modifié" : "Réglages enregistrés",
+            "ok"
+          );
+        },
+        { button: changeSubmit, label: "Enregistrement…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -4766,15 +5812,24 @@
 
   $("lock-disable-form").addEventListener("submit", async (event) => {
     event.preventDefault();
+    const disableSubmit =
+      event.submitter || $("lock-disable-form").querySelector('button[type="submit"]');
     try {
-      await api("api/auth/disable", {
-        method: "POST",
-        body: JSON.stringify({ current_password: $("lock-disable-current").value }),
-      });
-      setToken("");
-      lock.enabled = false;
-      renderSettings();
-      showToast("Verrouillage désactivé");
+      await runBusy(
+        async () => {
+          await api("api/auth/disable", {
+            method: "POST",
+            body: JSON.stringify({
+              current_password: $("lock-disable-current").value,
+            }),
+          });
+          setToken("");
+          lock.enabled = false;
+          renderSettings();
+          showToast("Verrouillage désactivé", "ok");
+        },
+        { button: disableSubmit, label: "Désactivation…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -4786,17 +5841,25 @@
 
   $("lock-form").addEventListener("submit", async (event) => {
     event.preventDefault();
+    const unlockSubmit =
+      event.submitter || $("lock-form").querySelector('button[type="submit"]');
     try {
-      const result = await api("api/auth/unlock", {
-        method: "POST",
-        body: JSON.stringify({ password: $("lock-password").value }),
-      });
-      setToken(result.token);
-      lock.enabled = true;
-      lock.timeoutMinutes = result.timeout_minutes;
-      hideLockScreen();
-      startInactivityWatch();
-      await refreshAll();
+      await runBusy(
+        async () => {
+          const result = await api("api/auth/unlock", {
+            method: "POST",
+            body: JSON.stringify({ password: $("lock-password").value }),
+          });
+          setToken(result.token);
+          lock.enabled = true;
+          lock.timeoutMinutes = result.timeout_minutes;
+          hideLockScreen();
+          startInactivityWatch();
+          await refreshAll();
+          showToast("Déverrouillé", "ok");
+        },
+        { button: unlockSubmit, label: "Déverrouillage…" }
+      );
     } catch (error) {
       if (error.locked) return;
       showLockScreen(error.message);
@@ -5241,9 +6304,16 @@
       openConfirmDialog(item.dataset);
     } else if (button.dataset.action === "sch-skip") {
       try {
-        await api(`api/scheduled/${item.dataset.paymentId}/skip`, { method: "POST" });
-        showToast("Échéance passée");
-        await refreshAll();
+        await runBusy(
+          async () => {
+            await api(`api/scheduled/${item.dataset.paymentId}/skip`, {
+              method: "POST",
+            });
+            showToast("Échéance passée", "ok");
+            await refreshAll();
+          },
+          { button, label: "Traitement…" }
+        );
       } catch (error) {
         reportError(error);
       }
@@ -5255,17 +6325,27 @@
 
   $("confirm-form").addEventListener("submit", async (event) => {
     event.preventDefault();
+    const confirmSubmit =
+      event.submitter || $("confirm-form").querySelector('button[type="submit"]');
     try {
-      await api(`api/scheduled/${$("confirm-id").value}/confirm`, {
-        method: "POST",
-        body: JSON.stringify({
-          amount: Math.abs(Number($("confirm-amount").value || 0)),
-          date: $("confirm-date").value,
-        }),
-      });
-      $("confirm-dialog").close();
-      showToast("Transaction créée");
-      await refreshAll();
+      await runBusy(
+        async () => {
+          const result = await api(`api/scheduled/${$("confirm-id").value}/confirm`, {
+            method: "POST",
+            body: JSON.stringify({
+              amount: Math.abs(Number($("confirm-amount").value || 0)),
+              date: $("confirm-date").value,
+            }),
+          });
+          $("confirm-dialog").close();
+          showToast(
+            result.debt_repayment ? "Échéance validée (remboursement)" : "Transaction créée",
+            "ok"
+          );
+          await refreshAll();
+        },
+        { button: confirmSubmit, label: "Validation…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -5357,14 +6437,25 @@
       deadline: $("goal-deadline").value || null,
       color: $("goal-color").value,
     };
+    const goalSubmit =
+      event.submitter || $("goal-form").querySelector('button[type="submit"]');
     try {
-      await api(id ? `api/goals/${id}` : "api/goals", {
-        method: id ? "PUT" : "POST",
-        body: JSON.stringify(payload),
-      });
-      showToast(id ? "Objectif mis à jour" : "Objectif créé");
-      $("goal-dialog").close();
-      await Promise.all([loadGoalsPage(), loadDashboard(), refreshAccountGoalsIfOpen()]);
+      await runBusy(
+        async () => {
+          await api(id ? `api/goals/${id}` : "api/goals", {
+            method: id ? "PUT" : "POST",
+            body: JSON.stringify(payload),
+          });
+          showToast(id ? "Objectif mis à jour" : "Objectif créé", "ok");
+          $("goal-dialog").close();
+          await Promise.all([
+            loadGoalsPage(),
+            loadDashboard(),
+            refreshAccountGoalsIfOpen(),
+          ]);
+        },
+        { button: goalSubmit, label: "Enregistrement…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -5384,14 +6475,21 @@
       account_id: accountValue ? Number(accountValue) : null,
       due_date: $("debt-due").value || null,
     };
+    const debtSubmit =
+      event.submitter || $("debt-form").querySelector('button[type="submit"]');
     try {
-      await api(id ? `api/debts/${id}` : "api/debts", {
-        method: id ? "PUT" : "POST",
-        body: JSON.stringify(payload),
-      });
-      showToast(id ? "Dette mise à jour" : "Dette créée");
-      $("debt-dialog").close();
-      await Promise.all([loadGoalsPage(), loadDashboard()]);
+      await runBusy(
+        async () => {
+          await api(id ? `api/debts/${id}` : "api/debts", {
+            method: id ? "PUT" : "POST",
+            body: JSON.stringify(payload),
+          });
+          showToast(id ? "Dette mise à jour" : "Dette créée", "ok");
+          $("debt-dialog").close();
+          await Promise.all([loadGoalsPage(), loadDashboard()]);
+        },
+        { button: debtSubmit, label: "Enregistrement…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -5425,14 +6523,22 @@
       body.amount = Number($("debt-payment-amount").value);
       body.date = $("debt-payment-date").value;
     }
+    const paySubmit =
+      event.submitter ||
+      $("debt-payment-form").querySelector('button[type="submit"]');
     try {
-      await api(`api/debts/${id}/payments`, {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
-      showToast("Remboursement enregistré");
-      $("debt-payment-dialog").close();
-      await Promise.all([loadGoalsPage(), loadDashboard(), refreshAll()]);
+      await runBusy(
+        async () => {
+          await api(`api/debts/${id}/payments`, {
+            method: "POST",
+            body: JSON.stringify(body),
+          });
+          showToast("Remboursement enregistré", "ok");
+          $("debt-payment-dialog").close();
+          await Promise.all([loadGoalsPage(), loadDashboard(), refreshAll()]);
+        },
+        { button: paySubmit, label: "Enregistrement…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -5460,7 +6566,7 @@
       if (!confirm(`Supprimer l’objectif « ${goal.name} » ?`)) return;
       try {
         await api(`api/goals/${id}`, { method: "DELETE" });
-        showToast("Objectif supprimé");
+        showToast("Objectif supprimé", "ok");
         await Promise.all([loadGoalsPage(), loadDashboard(), refreshAccountGoalsIfOpen()]);
       } catch (error) {
         reportError(error);
@@ -5493,7 +6599,7 @@
       if (!confirm(`Supprimer la dette « ${debt.name} » ?`)) return;
       try {
         await api(`api/debts/${id}`, { method: "DELETE" });
-        showToast("Dette supprimée");
+        showToast("Dette supprimée", "ok");
         await Promise.all([loadGoalsPage(), loadDashboard()]);
       } catch (error) {
         reportError(error);
@@ -5526,7 +6632,7 @@
       if (!confirm(`Supprimer le modèle « ${template.name} » ?`)) return;
       try {
         await api(`api/templates/${id}`, { method: "DELETE" });
-        showToast("Modèle supprimé");
+        showToast("Modèle supprimé", "ok");
         await loadTemplates();
       } catch (error) {
         reportError(error);
@@ -5665,7 +6771,7 @@
           return;
         }
         await api(`api/scheduled/${id}`, { method: "DELETE" });
-        showToast("Paiement supprimé");
+        showToast("Paiement supprimé", "ok");
         await refreshAll();
       }
     } catch (error) {
@@ -5854,16 +6960,29 @@
           ? existing.debt_id
           : null,
     };
+    const schSubmit =
+      event.submitter || $("scheduled-form").querySelector('button[type="submit"]');
     try {
-      if (id) {
-        await api(`api/scheduled/${id}`, { method: "PUT", body: JSON.stringify(payload) });
-        showToast("Paiement mis à jour");
-      } else {
-        await api("api/scheduled", { method: "POST", body: JSON.stringify(payload) });
-        showToast("Paiement planifié créé");
-      }
-      $("scheduled-dialog").close();
-      await refreshAll();
+      await runBusy(
+        async () => {
+          if (id) {
+            await api(`api/scheduled/${id}`, {
+              method: "PUT",
+              body: JSON.stringify(payload),
+            });
+            showToast("Paiement mis à jour", "ok");
+          } else {
+            await api("api/scheduled", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            showToast("Paiement planifié créé", "ok");
+          }
+          $("scheduled-dialog").close();
+          await refreshAll();
+        },
+        { button: schSubmit, label: "Enregistrement…" }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -5955,7 +7074,7 @@
         method: "PUT",
         body: JSON.stringify(payload),
       });
-      showToast("Paiement rapproché");
+      showToast("Paiement rapproché", "ok");
       $("link-scheduled-dialog").close();
       await refreshAll();
     } catch (error) {
@@ -6191,17 +7310,22 @@
 
   async function boot() {
     try {
-      const status = await loadLockStatus();
-      if (status.enabled && !status.unlocked) {
-        setToken("");
-        showLockScreen();
-        return;
-      }
-      if (status.enabled) startInactivityWatch();
-      await refreshAll();
+      await runBusy(
+        async () => {
+          const status = await loadLockStatus();
+          if (status.enabled && !status.unlocked) {
+            setToken("");
+            showLockScreen();
+            return;
+          }
+          if (status.enabled) startInactivityWatch();
+          await refreshAll();
+        },
+        { label: "Chargement…" }
+      );
     } catch (error) {
       if (error.locked) return;
-      showToast(error.message || "Impossible de charger les données");
+      showToast(error.message || "Impossible de charger les données", "error");
     }
   }
 

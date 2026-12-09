@@ -355,3 +355,130 @@ def test_pret_scheduled_link_and_rapprochement(client):
         },
     ).json()
     assert created["debt_id"] == debt["id"]
+
+
+def test_pret_confirm_scheduled_is_real_repayment(client):
+    courant = make_account(client, name="Courant", initial_balance=5000)
+    loan = make_account(
+        client,
+        name="Pret auto",
+        type="pret",
+        loan_principal=6000,
+        loan_counterparty="Younited",
+        loan_monthly_payment=128.73,
+        loan_first_payment=160.32,
+        loan_duration_months=84,
+        loan_insurance_monthly=14.36,
+        loan_start_date="2026-10-04",
+        loan_payment_account_id=courant["id"],
+    )
+    debt = loan["linked_debts"][0]
+    nxt = debt["next_payment"]
+    scheduled = client.post(
+        "/api/scheduled",
+        json={
+            "name": "Mensualite pret",
+            "type": "expense",
+            "account_id": courant["id"],
+            "amount": nxt["total"],
+            "frequency": "monthly",
+            "start_date": "2026-10-04",
+            "max_occurrences": 84,
+            "debt_id": debt["id"],
+        },
+    ).json()
+
+    confirmed = client.post(
+        f"/api/scheduled/{scheduled['id']}/confirm",
+        json={"date": "2026-10-04", "amount": nxt["total"]},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    body = confirmed.json()
+    assert body["debt_repayment"] is True
+    assert body["scheduled"]["occurrences_done"] == 1
+    assert body["debt"]["remaining_amount"] == 5958.53
+    assert body["payment"]["principal"] == nxt["principal"]
+    assert body["payment"]["interest"] == nxt["interest"]
+    assert body["payment"]["insurance"] == nxt["insurance"]
+
+    loan_txs = client.get(
+        "/api/transactions", params={"account_id": loan["id"]}
+    ).json()
+    assert loan_txs["total"] == 1
+    assert loan_txs["items"][0]["type"] == "income"
+    assert loan_txs["items"][0]["amount"] == nxt["principal"]
+
+    courant_txs = client.get(
+        "/api/transactions", params={"account_id": courant["id"]}
+    ).json()
+    assert courant_txs["total"] == 1
+    assert courant_txs["items"][0]["type"] == "expense"
+    assert courant_txs["items"][0]["amount"] == -nxt["total"]
+    assert courant_txs["items"][0]["scheduled_payment_id"] == scheduled["id"]
+    assert client.get(f"/api/accounts/{courant['id']}").json()["balance"] == 5000 - nxt[
+        "total"
+    ]
+
+
+def test_pret_match_scheduled_is_real_repayment_without_duplicate_expense(client):
+    courant = make_account(client, name="Courant", initial_balance=5000)
+    loan = make_account(
+        client,
+        name="Pret auto",
+        type="pret",
+        loan_principal=6000,
+        loan_monthly_payment=128.73,
+        loan_first_payment=160.32,
+        loan_duration_months=84,
+        loan_insurance_monthly=14.36,
+        loan_start_date="2026-10-04",
+        loan_payment_account_id=courant["id"],
+    )
+    debt = loan["linked_debts"][0]
+    nxt = debt["next_payment"]
+    scheduled = client.post(
+        "/api/scheduled",
+        json={
+            "name": "Mensualite pret",
+            "type": "expense",
+            "account_id": courant["id"],
+            "amount": nxt["total"],
+            "frequency": "monthly",
+            "start_date": "2026-10-04",
+            "debt_id": debt["id"],
+        },
+    ).json()
+
+    bank_tx = client.post(
+        "/api/transactions",
+        json={
+            "type": "expense",
+            "account_id": courant["id"],
+            "amount": nxt["total"],
+            "description": "Prelevement banque",
+            "date": "2026-10-04",
+        },
+    ).json()
+
+    matched = client.post(
+        f"/api/scheduled/{scheduled['id']}/match",
+        json={"transaction_id": bank_tx["id"]},
+    )
+    assert matched.status_code == 200, matched.text
+    body = matched.json()
+    assert body["debt_repayment"] is True
+    assert body["scheduled"]["occurrences_done"] == 1
+    assert body["debt"]["remaining_amount"] == 5958.53
+    assert body["transaction"]["scheduled_payment_id"] == scheduled["id"]
+
+    courant_txs = client.get(
+        "/api/transactions", params={"account_id": courant["id"]}
+    ).json()
+    assert courant_txs["total"] == 1
+
+    loan_txs = client.get(
+        "/api/transactions", params={"account_id": loan["id"]}
+    ).json()
+    assert loan_txs["total"] == 1
+    assert loan_txs["items"][0]["type"] == "income"
+    assert loan_txs["items"][0]["amount"] == nxt["principal"]

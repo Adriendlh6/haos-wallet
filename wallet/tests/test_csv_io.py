@@ -77,3 +77,74 @@ def test_read_csv_skips_preamble_blank_lines():
     assert delim == ";"
     assert headers[0] == "Date"
     assert len(rows) == 1
+
+
+def test_type_alias_virement_is_transfer():
+    mapping = csv_io.ColumnMapping(
+        date="date",
+        description="description",
+        amount="amount",
+        type="type",
+    )
+    options = csv_io.ParseOptions(decimal=".", date_format="YYYY-MM-DD")
+    row = csv_io.normalize_row(
+        {
+            "date": "2024-03-01",
+            "description": "Epargne",
+            "amount": "-50.00",
+            "type": "virement",
+        },
+        mapping,
+        options,
+    )
+    assert row["type"] == "transfer"
+    assert row["transfer_suggested"] is True
+    assert row["transfer_role"] == "out"
+
+
+def test_transfer_heuristic_vir_and_peer_hints():
+    mapping = csv_io.ColumnMapping(
+        date="date",
+        description="description",
+        amount="amount",
+    )
+    options = csv_io.ParseOptions(decimal=".", date_format="YYYY-MM-DD")
+
+    outgoing = csv_io.normalize_row(
+        {
+            "date": "2024-03-01",
+            "description": "VIR SEPA vers Livret",
+            "amount": "-200.00",
+        },
+        mapping,
+        options,
+    )
+    assert outgoing["transfer_suggested"] is True
+    assert outgoing["type"] == "expense"
+    assert outgoing["transfer_role"] == "out"
+    assert outgoing["peer_hint"] == "Livret"
+    assert outgoing["peer_direction"] == "vers"
+
+    incoming = csv_io.normalize_row(
+        {
+            "date": "2024-03-02",
+            "description": "Virement depuis Courant",
+            "amount": "200.00",
+        },
+        mapping,
+        options,
+    )
+    assert incoming["transfer_suggested"] is True
+    assert incoming["type"] == "income"
+    assert incoming["transfer_role"] == "in"
+    assert incoming["peer_hint"] == "Courant"
+    assert incoming["peer_direction"] == "depuis"
+
+
+def test_looks_like_transfer_helpers():
+    assert csv_io.looks_like_transfer("VIR Instantané")
+    assert csv_io.looks_like_transfer("Virement interne")
+    assert not csv_io.looks_like_transfer("Courses Carrefour")
+    hint, direction = csv_io.extract_peer_hint("VIR SEPA vers Livret A")
+    assert hint == "Livret A"
+    assert direction == "vers"

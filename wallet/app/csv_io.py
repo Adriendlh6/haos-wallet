@@ -16,6 +16,9 @@ DecimalSep = Literal[",", "."]
 DateFormat = Literal["YYYY-MM-DD", "DD/MM/YYYY"]
 
 _CURRENCY_RE = re.compile(r"[€$£\s\u00a0]")
+_VIR_RE = re.compile(r"\bvir(?:ement)?\b", re.IGNORECASE)
+_VERS_RE = re.compile(r"\bvers\s+(.+)$", re.IGNORECASE)
+_DEPUIS_RE = re.compile(r"\bdepuis\s+(.+)$", re.IGNORECASE)
 _TYPE_ALIASES = {
     "expense": "expense",
     "dépense": "expense",
@@ -26,6 +29,9 @@ _TYPE_ALIASES = {
     "recette": "income",
     "crédit": "income",
     "credit": "income",
+    "transfer": "transfer",
+    "virement": "transfer",
+    "vir": "transfer",
 }
 
 
@@ -38,6 +44,7 @@ class ColumnMapping:
     credit: str | None = None
     category: str | None = None
     type: str | None = None
+    to_account: str | None = None
 
 
 @dataclass(frozen=True)
@@ -211,6 +218,24 @@ def _normalize_type(raw: str) -> str | None:
     return _TYPE_ALIASES.get(key)
 
 
+def looks_like_transfer(description: str) -> bool:
+    return bool(_VIR_RE.search(description or ""))
+
+
+def extract_peer_hint(description: str) -> tuple[str | None, str | None]:
+    """Return (hint, direction) where direction is ``vers`` or ``depuis``."""
+    text = (description or "").strip()
+    if not text:
+        return None, None
+    match = _VERS_RE.search(text)
+    if match:
+        return match.group(1).strip()[:120] or None, "vers"
+    match = _DEPUIS_RE.search(text)
+    if match:
+        return match.group(1).strip()[:120] or None, "depuis"
+    return None, None
+
+
 def normalize_row(
     row: dict[str, str], mapping: ColumnMapping, options: ParseOptions
 ) -> dict[str, Any]:
@@ -227,9 +252,11 @@ def normalize_row(
     date_value = parse_date(_cell(row, mapping.date), options.date_format)
     description = _cell(row, mapping.description)[:200]
     category_name = _cell(row, mapping.category) if mapping.category else ""
+    to_account_raw = _cell(row, mapping.to_account) if mapping.to_account else ""
 
     tx_type: str | None = None
     amount_abs: float
+    explicit_transfer = False
 
     if mapping.amount:
         signed = parse_amount(_cell(row, mapping.amount), options.decimal)
@@ -240,6 +267,11 @@ def normalize_row(
                 if tx_type is None:
                     raise ValueError(f"Type invalide: {raw_type}")
                 amount_abs = abs(signed)
+                if tx_type == "transfer":
+                    explicit_transfer = True
+                    # Keep cash direction from the signed amount for peer role.
+                    if signed == 0:
+                        raise ValueError("Montant nul")
             else:
                 if signed < 0:
                     tx_type = "expense"
@@ -258,6 +290,9 @@ def normalize_row(
                 amount_abs = signed
             else:
                 raise ValueError("Montant nul")
+        flow_signed = signed if explicit_transfer else (
+            -amount_abs if tx_type == "expense" else amount_abs
+        )
     else:
         debit_raw = _cell(row, mapping.debit) if mapping.debit else ""
         credit_raw = _cell(row, mapping.credit) if mapping.credit else ""
@@ -266,35 +301,81 @@ def normalize_row(
         if debit_raw:
             tx_type = "expense"
             amount_abs = abs(parse_amount(debit_raw, options.decimal))
+            flow_signed = -amount_abs
         elif credit_raw:
             tx_type = "income"
             amount_abs = abs(parse_amount(credit_raw, options.decimal))
+            flow_signed = amount_abs
         else:
             raise ValueError("Ni débit ni crédit")
+        if mapping.type:
+            raw_type = _cell(row, mapping.type)
+            if raw_type:
+                mapped = _normalize_type(raw_type)
+                if mapped is None:
+                    raise ValueError(f"Type invalide: {raw_type}")
+                if mapped == "transfer":
+                    explicit_transfer = True
+                    tx_type = "transfer"
 
     if amount_abs <= 0:
         raise ValueError("Montant doit être positif")
     assert tx_type is not None
 
+    if explicit_transfer:
+        tx_type = "transfer"
+
+    transfer_suggested = explicit_transfer or looks_like_transfer(description)
+
+    peer_hint, peer_direction = extract_peer_hint(description)
+    if to_account_raw:
+        peer_hint = to_account_raw
+        if peer_direction is None:
+            peer_direction = "vers" if flow_signed < 0 else "depuis"
+
+    transfer_role = "out" if flow_signed < 0 else "in"
+    signed_amount = round(
+        -amount_abs if transfer_role == "out" else amount_abs,
+        2,
+    )
+
     return {
         "date": date_value,
+        # Keep expense/income when only heuristically suggested (cash direction).
         "type": tx_type,
         "amount": round(amount_abs, 2),
         "description": description,
-        "category": category_name or None,
-        "signed_amount": round(-amount_abs if tx_type == "expense" else amount_abs, 2),
+        "category": None if transfer_suggested else (category_name or None),
+        "signed_amount": signed_amount,
+        "transfer_suggested": transfer_suggested,
+        "transfer_role": transfer_role,
+        "peer_hint": peer_hint,
+        "peer_direction": peer_direction,
+        "to_account_raw": to_account_raw or None,
     }
 
 
 def suggest_native_mapping(headers: list[str]) -> ColumnMapping | None:
     lowered = {header.lower(): header for header in headers}
     if all(name in lowered for name in ("date", "type", "amount", "description")):
+        to_account = None
+        for key in (
+            "to_account",
+            "compte destination",
+            "compte_destination",
+            "contrepartie",
+            "destinataire",
+        ):
+            if key in lowered:
+                to_account = lowered[key]
+                break
         return ColumnMapping(
             date=lowered["date"],
             description=lowered["description"],
             amount=lowered["amount"],
             category=lowered.get("category"),
             type=lowered["type"],
+            to_account=to_account,
         )
     return None
 

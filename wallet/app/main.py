@@ -219,6 +219,7 @@ class TransactionIn(BaseModel):
     to_account_id: int | None = None
     amount: float = Field(gt=0)
     description: str = Field(default="", max_length=200)
+    notes: str = Field(default="", max_length=2000)
     category_id: int | None = None
     label_ids: list[int] = Field(default_factory=list)
     date: str = Field(pattern=DATE_PATTERN)
@@ -347,7 +348,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.15.1")
+app = FastAPI(title="HA Finances", version="1.15.7")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -1023,6 +1024,31 @@ async def get_account(account_id: int) -> dict[str, Any]:
         return await enrich_account(conn, row)
 
 
+async def account_month_totals(
+    conn: Any, account_id: int, month: str
+) -> dict[str, Any]:
+    """Income / expense / net for one account and month (transfers excluded)."""
+    start, end = month_bounds(month)
+    cursor = await conn.execute(
+        """
+        SELECT COALESCE(SUM(CASE WHEN amount > 0 THEN amount END), 0) AS income,
+               COALESCE(SUM(CASE WHEN amount < 0 THEN -amount END), 0) AS expense
+        FROM transactions
+        WHERE account_id = ? AND transfer_id IS NULL
+          AND date >= ? AND date < ?
+        """,
+        (account_id, start, end),
+    )
+    totals = await cursor.fetchone()
+    income, expense = float(totals["income"]), float(totals["expense"])
+    return {
+        "month": month,
+        "income": income,
+        "expense": expense,
+        "net": income - expense,
+    }
+
+
 @app.get("/api/accounts/{account_id}/summary")
 async def account_summary(
     account_id: int,
@@ -1030,31 +1056,17 @@ async def account_summary(
 ) -> dict[str, Any]:
     """Income and expenses of one account for a month (transfers excluded)."""
     month = month or date_type.today().strftime("%Y-%m")
-    start, end = month_bounds(month)
     async with db.get_connection() as conn:
         cursor = await conn.execute(
             "SELECT id FROM accounts WHERE id = ?", (account_id,)
         )
         if await cursor.fetchone() is None:
             raise HTTPException(status_code=404, detail="Compte introuvable")
-        cursor = await conn.execute(
-            """
-            SELECT COALESCE(SUM(CASE WHEN amount > 0 THEN amount END), 0) AS income,
-                   COALESCE(SUM(CASE WHEN amount < 0 THEN -amount END), 0) AS expense
-            FROM transactions
-            WHERE account_id = ? AND transfer_id IS NULL
-              AND date >= ? AND date < ?
-            """,
-            (account_id, start, end),
+        current = await account_month_totals(conn, account_id, month)
+        previous = await account_month_totals(
+            conn, account_id, previous_month(month)
         )
-        totals = await cursor.fetchone()
-        income, expense = float(totals["income"]), float(totals["expense"])
-        return {
-            "month": month,
-            "income": income,
-            "expense": expense,
-            "net": income - expense,
-        }
+        return {**current, "previous": previous}
 
 
 ACCOUNT_FORECAST_DAYS = 180
@@ -1709,12 +1721,14 @@ async def delete_label(label_id: int) -> Response:
 # --------------------------------------------------------------------------- #
 
 TRANSACTION_SELECT = """
-SELECT t.id, t.account_id, t.amount, t.description, t.date, t.category_id,
-       t.transfer_id, t.reconciled, t.created_at, t.updated_at,
+SELECT t.id, t.account_id, t.amount, t.description, t.notes, t.date, t.category_id,
+       t.transfer_id, t.reconciled, t.scheduled_payment_id,
+       t.created_at, t.updated_at,
        a.name AS account_name, a.currency AS account_currency,
        c.name AS category_name, c.color AS category_color,
        pc.name AS category_parent_name,
-       peer.account_id AS peer_account_id, pa.name AS peer_account_name
+       peer.account_id AS peer_account_id, pa.name AS peer_account_name,
+       sp.name AS scheduled_name
 FROM transactions t
 JOIN accounts a ON a.id = t.account_id
 LEFT JOIN categories c ON c.id = t.category_id
@@ -1724,6 +1738,7 @@ LEFT JOIN transactions peer
       AND peer.transfer_id = t.transfer_id
       AND peer.id <> t.id
 LEFT JOIN accounts pa ON pa.id = peer.account_id
+LEFT JOIN scheduled_payments sp ON sp.id = t.scheduled_payment_id
 """
 
 TRANSACTION_COUNT = """
@@ -1819,6 +1834,8 @@ async def attach_labels(
 def shape_transaction(row: Any) -> dict[str, Any]:
     tx = dict(row)
     tx["reconciled"] = bool(tx["reconciled"])
+    tx["scheduled_payment_id"] = tx.get("scheduled_payment_id")
+    tx["scheduled_name"] = tx.get("scheduled_name") or None
     amount = float(tx["amount"])
     if tx["transfer_id"]:
         tx["type"] = "transfer"
@@ -1874,6 +1891,40 @@ async def fetch_transaction(conn: Any, transaction_id: int) -> dict[str, Any]:
     return items[0]
 
 
+async def account_day_end_balances(
+    conn: Any, account_id: int, dates: list[str]
+) -> dict[str, float]:
+    """End-of-day balances for the given dates (initial + SUM of amounts up to date)."""
+    if not dates:
+        return {}
+    cursor = await conn.execute(
+        "SELECT initial_balance FROM accounts WHERE id = ?", (account_id,)
+    )
+    account = await cursor.fetchone()
+    if account is None:
+        return {}
+    wanted = set(dates)
+    max_date = max(dates)
+    cursor = await conn.execute(
+        """
+        SELECT date, SUM(amount) AS total
+        FROM transactions
+        WHERE account_id = ? AND date <= ?
+        GROUP BY date
+        ORDER BY date ASC
+        """,
+        (account_id, max_date),
+    )
+    balance = float(account["initial_balance"])
+    result: dict[str, float] = {}
+    for row in await cursor.fetchall():
+        balance += float(row["total"])
+        day = row["date"]
+        if day in wanted:
+            result[day] = round(balance, 2)
+    return result
+
+
 @app.get("/api/transactions")
 async def list_transactions(
     account_id: int | None = None,
@@ -1901,12 +1952,17 @@ async def list_transactions(
             date_from=date_from,
             date_to=date_to,
         )
+        day_balances: dict[str, float] = {}
+        if account_id is not None and items:
+            dates = sorted({str(tx["date"]) for tx in items})
+            day_balances = await account_day_end_balances(conn, account_id, dates)
     return {
         "items": items,
         "total": total,
         "limit": limit,
         "offset": offset,
         "has_more": offset + len(items) < total,
+        "day_balances": day_balances,
     }
 
 
@@ -2005,13 +2061,14 @@ async def insert_transfer_destination_leg(
     await conn.execute(
         """
         INSERT INTO transactions
-            (account_id, amount, description, date, transfer_id, reconciled)
-        VALUES (?, ?, ?, ?, ?, ?)
+            (account_id, amount, description, notes, date, transfer_id, reconciled)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         (
             payload.to_account_id,
             payload.amount,
             payload.description.strip(),
+            payload.notes.strip(),
             payload.date,
             transfer_id,
             int(reconciled),
@@ -2023,17 +2080,20 @@ async def insert_transaction(
     conn: Any, payload: TransactionIn, label_ids: list[int]
 ) -> int:
     """Insert a validated transaction (both legs for a transfer), no commit."""
+    notes = payload.notes.strip()
     if payload.type == "transfer":
         transfer_id = uuid.uuid4().hex
         cursor = await conn.execute(
             """
-            INSERT INTO transactions (account_id, amount, description, date, transfer_id)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO transactions
+                (account_id, amount, description, notes, date, transfer_id)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.account_id,
                 -payload.amount,
                 payload.description.strip(),
+                notes,
                 payload.date,
                 transfer_id,
             ),
@@ -2045,13 +2105,15 @@ async def insert_transaction(
     amount = -payload.amount if payload.type == "expense" else payload.amount
     cursor = await conn.execute(
         """
-        INSERT INTO transactions (account_id, amount, description, category_id, date)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO transactions
+            (account_id, amount, description, notes, category_id, date)
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
         (
             payload.account_id,
             amount,
             payload.description.strip(),
+            notes,
             payload.category_id,
             payload.date,
         ),
@@ -2139,6 +2201,7 @@ class CsvImportMappingIn(BaseModel):
     credit: str | None = None
     category: str | None = None
     type: str | None = None
+    to_account: str | None = None
 
     @model_validator(mode="after")
     def _amount_or_split(self) -> CsvImportMappingIn:
@@ -2162,12 +2225,20 @@ class CsvImportInspectIn(BaseModel):
     delimiter: str | None = Field(default=None, max_length=1)
 
 
+class CsvImportRowOverride(BaseModel):
+    index: int
+    to_account_id: int | None = None
+    as_transfer: bool | None = None
+
+
 class CsvImportPreviewIn(BaseModel):
     content: str = Field(min_length=1)
     account_id: int
     mapping: CsvImportMappingIn
     options: CsvImportOptionsIn = Field(default_factory=CsvImportOptionsIn)
     import_indexes: list[int] | None = None
+    default_transfer_account_id: int | None = None
+    row_overrides: list[CsvImportRowOverride] | None = None
 
 
 def _csv_mapping(payload: CsvImportMappingIn) -> csv_io.ColumnMapping:
@@ -2179,6 +2250,7 @@ def _csv_mapping(payload: CsvImportMappingIn) -> csv_io.ColumnMapping:
         credit=payload.credit,
         category=payload.category,
         type=payload.type,
+        to_account=payload.to_account,
     )
 
 
@@ -2238,25 +2310,75 @@ def _csv_row_base(
     normalized: dict[str, Any] | None = None,
     category_id: int | None = None,
     existing_id: int | None = None,
+    *,
+    transfer_suggested: bool = False,
+    transfer_role: str | None = None,
+    to_account_id: int | None = None,
+    to_account_name: str | None = None,
+    peer_hint: str | None = None,
+    transfer_source_id: int | None = None,
+    transfer_dest_id: int | None = None,
 ) -> dict[str, Any]:
+    row_type = None if normalized is None else normalized["type"]
+    if transfer_suggested:
+        row_type = "transfer"
     return {
         "index": index,
         "status": status,
         "message": message,
         "date": None if normalized is None else normalized["date"],
-        "type": None if normalized is None else normalized["type"],
+        "type": row_type,
         "amount": None if normalized is None else normalized["amount"],
         "description": None if normalized is None else normalized["description"],
         "category": None if normalized is None else normalized["category"],
         "category_id": category_id,
         "existing_id": existing_id,
+        "transfer_suggested": transfer_suggested,
+        "transfer_role": transfer_role,
+        "to_account_id": to_account_id,
+        "to_account_name": to_account_name,
+        "peer_hint": peer_hint,
+        "transfer_source_id": transfer_source_id,
+        "transfer_dest_id": transfer_dest_id,
     }
+
+
+def _match_account_by_hint(
+    accounts: list[Any], hint: str | None, *, exclude_id: int
+) -> Any | None:
+    if not hint:
+        return None
+    needle = hint.strip().lower()
+    if not needle:
+        return None
+    exact = [
+        account
+        for account in accounts
+        if int(account["id"]) != exclude_id
+        and str(account["name"]).strip().lower() == needle
+    ]
+    if len(exact) == 1:
+        return exact[0]
+    partial = [
+        account
+        for account in accounts
+        if int(account["id"]) != exclude_id
+        and (
+            needle in str(account["name"]).strip().lower()
+            or str(account["name"]).strip().lower() in needle
+        )
+    ]
+    if len(partial) == 1:
+        return partial[0]
+    return None
 
 
 async def _preview_csv_rows(
     conn: Any, payload: CsvImportPreviewIn
 ) -> dict[str, Any]:
-    await get_account_row(conn, payload.account_id, "Compte associé introuvable")
+    import_account = await get_account_row(
+        conn, payload.account_id, "Compte associé introuvable"
+    )
     try:
         delimiter, headers, raw_rows = csv_io.read_csv_rows(
             payload.content, payload.options.delimiter
@@ -2274,10 +2396,45 @@ async def _preview_csv_rows(
         mapping.credit,
         mapping.category,
         mapping.type,
+        mapping.to_account,
     ):
         if field_name and field_name not in headers:
             raise HTTPException(
                 status_code=400, detail=f"Colonne introuvable: {field_name}"
+            )
+
+    cursor = await conn.execute(
+        "SELECT id, name, currency, archived FROM accounts ORDER BY name COLLATE NOCASE"
+    )
+    all_accounts = [dict(row) for row in await cursor.fetchall()]
+    open_accounts = [account for account in all_accounts if not account["archived"]]
+
+    overrides = {
+        item.index: item for item in (payload.row_overrides or [])
+    }
+    default_peer = None
+    if payload.default_transfer_account_id is not None:
+        default_peer = next(
+            (
+                account
+                for account in open_accounts
+                if int(account["id"]) == payload.default_transfer_account_id
+            ),
+            None,
+        )
+        if default_peer is None:
+            raise HTTPException(
+                status_code=400, detail="Compte virement par défaut introuvable"
+            )
+        if int(default_peer["id"]) == payload.account_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Le compte virement par défaut doit être différent",
+            )
+        if default_peer["currency"] != import_account["currency"]:
+            raise HTTPException(
+                status_code=400,
+                detail="Le compte virement par défaut doit avoir la même devise",
             )
 
     existing = await _existing_tx_map(conn, payload.account_id)
@@ -2289,6 +2446,7 @@ async def _preview_csv_rows(
         "duplicate_in_file": 0,
         "duplicate_in_db": 0,
         "error": 0,
+        "transfer": 0,
     }
 
     for index, raw in enumerate(raw_rows, start=1):
@@ -2298,6 +2456,11 @@ async def _preview_csv_rows(
             rows_out.append(_csv_row_base(index, "error", str(exc)))
             summary["error"] += 1
             continue
+
+        override = overrides.get(index)
+        as_transfer = bool(normalized.get("transfer_suggested"))
+        if override and override.as_transfer is not None:
+            as_transfer = bool(override.as_transfer)
 
         key = (
             normalized["date"],
@@ -2311,6 +2474,9 @@ async def _preview_csv_rows(
                     "duplicate_in_file",
                     "Doublon dans le fichier",
                     normalized,
+                    transfer_suggested=as_transfer,
+                    transfer_role=normalized.get("transfer_role"),
+                    peer_hint=normalized.get("peer_hint"),
                 )
             )
             summary["duplicate"] += 1
@@ -2324,14 +2490,117 @@ async def _preview_csv_rows(
                     "Déjà présent sur le compte",
                     normalized,
                     existing_id=existing[key],
+                    transfer_suggested=as_transfer,
+                    transfer_role=normalized.get("transfer_role"),
+                    peer_hint=normalized.get("peer_hint"),
                 )
             )
             summary["duplicate"] += 1
             summary["duplicate_in_db"] += 1
             continue
 
+        transfer_role = normalized.get("transfer_role")
+        peer_hint = normalized.get("peer_hint")
+        peer = None
+        if as_transfer:
+            if override and override.to_account_id is not None:
+                peer = next(
+                    (
+                        account
+                        for account in open_accounts
+                        if int(account["id"]) == override.to_account_id
+                    ),
+                    None,
+                )
+                if peer is None:
+                    rows_out.append(
+                        _csv_row_base(
+                            index,
+                            "error",
+                            "Compte de virement introuvable",
+                            normalized,
+                            transfer_suggested=True,
+                            transfer_role=transfer_role,
+                            peer_hint=peer_hint,
+                        )
+                    )
+                    summary["error"] += 1
+                    continue
+            else:
+                peer = _match_account_by_hint(
+                    open_accounts, peer_hint, exclude_id=payload.account_id
+                )
+                if peer is None:
+                    peer = default_peer
+
+            if peer is not None:
+                if int(peer["id"]) == payload.account_id:
+                    rows_out.append(
+                        _csv_row_base(
+                            index,
+                            "error",
+                            "Compte de virement identique au compte importé",
+                            normalized,
+                            transfer_suggested=True,
+                            transfer_role=transfer_role,
+                            peer_hint=peer_hint,
+                        )
+                    )
+                    summary["error"] += 1
+                    continue
+                if peer["currency"] != import_account["currency"]:
+                    rows_out.append(
+                        _csv_row_base(
+                            index,
+                            "error",
+                            "Devise différente pour le compte de virement",
+                            normalized,
+                            transfer_suggested=True,
+                            transfer_role=transfer_role,
+                            peer_hint=peer_hint,
+                        )
+                    )
+                    summary["error"] += 1
+                    continue
+
+            if transfer_role == "out":
+                source_id = payload.account_id
+                dest_id = int(peer["id"]) if peer else None
+            else:
+                source_id = int(peer["id"]) if peer else None
+                dest_id = payload.account_id
+
+            message = (
+                "Virement détecté"
+                if peer is not None
+                else "Virement détecté — choisissez le compte"
+            )
+            seen_batch.add(key)
+            rows_out.append(
+                _csv_row_base(
+                    index,
+                    "ok",
+                    message,
+                    normalized,
+                    category_id=None,
+                    transfer_suggested=True,
+                    transfer_role=transfer_role,
+                    to_account_id=int(peer["id"]) if peer else None,
+                    to_account_name=str(peer["name"]) if peer else None,
+                    peer_hint=peer_hint,
+                    transfer_source_id=source_id,
+                    transfer_dest_id=dest_id,
+                )
+            )
+            summary["ok"] += 1
+            summary["transfer"] += 1
+            continue
+
+        category_type = normalized["type"]
+        if category_type == "transfer":
+            category_type = "expense"
         category_id = await _category_id_by_name(
-            conn, normalized["category"], normalized["type"]
+            conn, normalized["category"], category_type
         )
         seen_batch.add(key)
         rows_out.append(
@@ -2369,6 +2638,7 @@ async def csv_import_inspect(payload: CsvImportInspectIn) -> dict[str, Any]:
                 "credit": suggested.credit,
                 "category": suggested.category,
                 "type": suggested.type,
+                "to_account": suggested.to_account,
             }
             if suggested
             else None
@@ -2420,20 +2690,40 @@ async def csv_import_commit(payload: CsvImportPreviewIn) -> dict[str, Any]:
             }:
                 skipped += 1
                 continue
-            # Force-import may re-resolve category for duplicate rows.
-            category_id = row["category_id"]
-            if category_id is None and row.get("category"):
-                category_id = await _category_id_by_name(
-                    conn, row["category"], row["type"]
+            if row.get("transfer_suggested"):
+                source_id = row.get("transfer_source_id")
+                dest_id = row.get("transfer_dest_id")
+                if not source_id or not dest_id:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Ligne {index}: choisissez le compte du virement"
+                        ),
+                    )
+                tx_payload = TransactionIn(
+                    type="transfer",
+                    account_id=int(source_id),
+                    to_account_id=int(dest_id),
+                    amount=row["amount"],
+                    description=row["description"] or "",
+                    category_id=None,
+                    date=row["date"],
                 )
-            tx_payload = TransactionIn(
-                type=row["type"],
-                account_id=payload.account_id,
-                amount=row["amount"],
-                description=row["description"] or "",
-                category_id=category_id,
-                date=row["date"],
-            )
+            else:
+                # Force-import may re-resolve category for duplicate rows.
+                category_id = row["category_id"]
+                if category_id is None and row.get("category"):
+                    category_id = await _category_id_by_name(
+                        conn, row["category"], row["type"]
+                    )
+                tx_payload = TransactionIn(
+                    type=row["type"],
+                    account_id=payload.account_id,
+                    amount=row["amount"],
+                    description=row["description"] or "",
+                    category_id=category_id,
+                    date=row["date"],
+                )
             label_ids = await validate_transaction_payload(conn, tx_payload)
             await insert_transaction(conn, tx_payload, label_ids)
             imported += 1
@@ -2548,14 +2838,16 @@ async def update_transaction(
         await conn.execute(
             """
             UPDATE transactions
-            SET account_id = ?, amount = ?, description = ?, category_id = ?,
-                date = ?, transfer_id = ?, updated_at = datetime('now')
+            SET account_id = ?, amount = ?, description = ?, notes = ?,
+                category_id = ?, date = ?, transfer_id = ?,
+                updated_at = datetime('now')
             WHERE id = ?
             """,
             (
                 payload.account_id,
                 amount,
                 payload.description.strip(),
+                payload.notes.strip(),
                 category_id,
                 payload.date,
                 transfer_id,
@@ -3453,6 +3745,12 @@ class ScheduledConfirm(BaseModel):
         return value
 
 
+class ScheduledMatch(BaseModel):
+    """Attach an existing transaction to the next scheduled occurrence."""
+
+    transaction_id: int
+
+
 def add_months(day: date_type, months: int) -> date_type:
     """Shift ``day`` by whole months, clamping to the end of short months."""
     total = day.year * 12 + (day.month - 1) + months
@@ -3916,6 +4214,24 @@ async def load_pending_occurrence(
     return row, pending
 
 
+async def advance_scheduled_and_link(
+    conn: Any, scheduled_id: int, transaction_id: int | None
+) -> None:
+    await conn.execute(
+        """
+        UPDATE scheduled_payments
+        SET occurrences_done = occurrences_done + 1, updated_at = datetime('now')
+        WHERE id = ?
+        """,
+        (scheduled_id,),
+    )
+    if transaction_id is not None:
+        await conn.execute(
+            "UPDATE transactions SET scheduled_payment_id = ? WHERE id = ?",
+            (scheduled_id, transaction_id),
+        )
+
+
 @app.post("/api/scheduled/{scheduled_id}/confirm")
 async def confirm_scheduled(
     scheduled_id: int, payload: ScheduledConfirm | None = None
@@ -3924,6 +4240,32 @@ async def confirm_scheduled(
     overrides = payload or ScheduledConfirm()
     async with db.get_connection() as conn:
         row, pending = await load_pending_occurrence(conn, scheduled_id)
+        date = overrides.date or pending.isoformat()
+        debt_id = row["debt_id"]
+        if debt_id:
+            debt = await fetch_debt(conn, int(debt_id))
+            pay_account = debt.get("payment_account_id") or row["account_id"]
+            debt_payload = debt_payment_from_next(
+                debt.get("next_payment"),
+                date=date,
+                amount_override=overrides.amount,
+                payment_account_id=pay_account,
+                note=row["name"] or "",
+            )
+            result = await apply_debt_payment(conn, int(debt_id), debt_payload)
+            link_tx_id = result["expense_tx_id"] or result["tx_id"]
+            await advance_scheduled_and_link(conn, scheduled_id, link_tx_id)
+            await conn.commit()
+            response: dict[str, Any] = {
+                "scheduled": await fetch_scheduled(conn, scheduled_id),
+                "debt": await fetch_debt(conn, int(debt_id)),
+                "payment": result["payment"],
+                "debt_repayment": True,
+            }
+            if link_tx_id is not None:
+                response["transaction"] = await fetch_transaction(conn, link_tx_id)
+            return response
+
         tx_payload = TransactionIn(
             type=row["type"],
             account_id=row["account_id"],
@@ -3932,22 +4274,71 @@ async def confirm_scheduled(
             description=row["name"],
             category_id=row["category_id"],
             label_ids=await scheduled_label_ids(conn, scheduled_id),
-            date=overrides.date or pending.isoformat(),
+            date=date,
         )
         label_ids = await validate_transaction_payload(conn, tx_payload)
         tx_id = await insert_transaction(conn, tx_payload, label_ids)
-        await conn.execute(
-            """
-            UPDATE scheduled_payments
-            SET occurrences_done = occurrences_done + 1, updated_at = datetime('now')
-            WHERE id = ?
-            """,
-            (scheduled_id,),
-        )
+        await advance_scheduled_and_link(conn, scheduled_id, tx_id)
         await conn.commit()
         return {
             "transaction": await fetch_transaction(conn, tx_id),
             "scheduled": await fetch_scheduled(conn, scheduled_id),
+            "debt_repayment": False,
+        }
+
+
+@app.post("/api/scheduled/{scheduled_id}/match")
+async def match_scheduled(
+    scheduled_id: int, payload: ScheduledMatch
+) -> dict[str, Any]:
+    """Link an existing transaction to the next occurrence (no duplicate tx)."""
+    async with db.get_connection() as conn:
+        row, pending = await load_pending_occurrence(conn, scheduled_id)
+        tx = await fetch_transaction(conn, payload.transaction_id)
+        if tx.get("scheduled_payment_id"):
+            raise HTTPException(
+                status_code=400, detail="Cette opération est déjà rapprochée"
+            )
+        if tx["type"] != row["type"]:
+            raise HTTPException(
+                status_code=400,
+                detail="Le type de l’opération ne correspond pas au paiement planifié",
+            )
+        debt_id = row["debt_id"]
+        if debt_id:
+            debt = await fetch_debt(conn, int(debt_id))
+            pay_account = debt.get("payment_account_id") or row["account_id"]
+            debt_payload = debt_payment_from_next(
+                debt.get("next_payment"),
+                date=tx["date"] or pending.isoformat(),
+                amount_override=abs(float(tx["amount"])),
+                payment_account_id=pay_account,
+                note=row["name"] or "",
+            )
+            result = await apply_debt_payment(
+                conn,
+                int(debt_id),
+                debt_payload,
+                existing_expense_tx_id=payload.transaction_id,
+            )
+            await advance_scheduled_and_link(
+                conn, scheduled_id, payload.transaction_id
+            )
+            await conn.commit()
+            return {
+                "transaction": await fetch_transaction(conn, payload.transaction_id),
+                "scheduled": await fetch_scheduled(conn, scheduled_id),
+                "debt": await fetch_debt(conn, int(debt_id)),
+                "payment": result["payment"],
+                "debt_repayment": True,
+            }
+
+        await advance_scheduled_and_link(conn, scheduled_id, payload.transaction_id)
+        await conn.commit()
+        return {
+            "transaction": await fetch_transaction(conn, payload.transaction_id),
+            "scheduled": await fetch_scheduled(conn, scheduled_id),
+            "debt_repayment": False,
         }
 
 
@@ -4772,134 +5163,162 @@ async def delete_debt(debt_id: int) -> Response:
     return Response(status_code=204)
 
 
-@app.post("/api/debts/{debt_id}/payments", status_code=201)
-async def create_debt_payment(debt_id: int, payload: DebtPaymentIn) -> dict[str, Any]:
-    async with db.get_connection() as conn:
-        cursor = await conn.execute("SELECT * FROM debts WHERE id = ?", (debt_id,))
-        debt = await cursor.fetchone()
-        if debt is None:
-            raise HTTPException(status_code=404, detail="Dette introuvable")
+async def apply_debt_payment(
+    conn: Any,
+    debt_id: int,
+    payload: DebtPaymentIn,
+    *,
+    existing_expense_tx_id: int | None = None,
+) -> dict[str, Any]:
+    """Record a debt repayment (optionally creating ledger txs). Does not commit.
 
-        linked_account = None
-        if debt["account_id"] is not None:
-            linked_account = await get_account_row(
-                conn, debt["account_id"], "Compte introuvable"
-            )
+    When ``existing_expense_tx_id`` is set (rapprochement), the prélèvement expense
+    is not re-created; capital income on the loan/credit account still is.
+    """
+    cursor = await conn.execute("SELECT * FROM debts WHERE id = ?", (debt_id,))
+    debt = await cursor.fetchone()
+    if debt is None:
+        raise HTTPException(status_code=404, detail="Dette introuvable")
 
-        remaining = float(debt["remaining_amount"])
-        # Crédit renouvelable: reste dû = encours du compte, pas le cache dette.
-        if linked_account is not None and linked_account["type"] == "credit":
-            balance = await account_balance(
-                conn, linked_account["id"], linked_account["initial_balance"]
-            )
-            remaining = max(0.0, -float(balance))
-        if remaining <= 0:
-            raise HTTPException(status_code=400, detail="Cette dette est déjà soldée")
+    linked_account = None
+    if debt["account_id"] is not None:
+        linked_account = await get_account_row(
+            conn, debt["account_id"], "Compte introuvable"
+        )
 
-        principal = float(payload.principal or 0)
-        interest = float(payload.interest or 0)
-        insurance = float(payload.insurance or 0)
-        total = float(payload.amount or 0)
-        if principal > remaining + 1e-9:
-            raise HTTPException(
-                status_code=400,
-                detail="Le capital remboursé dépasse le reste dû",
-            )
-        payment_account_id = payload.payment_account_id
-        if payment_account_id is None:
-            payment_account_id = debt["payment_account_id"]
+    remaining = float(debt["remaining_amount"])
+    # Crédit renouvelable: reste dû = encours du compte, pas le cache dette.
+    if linked_account is not None and linked_account["type"] == "credit":
+        balance = await account_balance(
+            conn, linked_account["id"], linked_account["initial_balance"]
+        )
+        remaining = max(0.0, -float(balance))
+    if remaining <= 0:
+        raise HTTPException(status_code=400, detail="Cette dette est déjà soldée")
 
-        tx_id = None
-        if payload.create_transaction:
-            base_label = (
-                f"Remboursement {debt['name']}"
-                + (f" ({debt['counterparty']})" if debt["counterparty"] else "")
-            )
-            if linked_account is not None and linked_account["type"] in (
-                "pret",
-                "credit",
-            ):
-                # Capital repayment raises the signed balance toward zero (loan or card).
-                if principal > 0:
-                    income_payload = TransactionIn(
-                        type="income",
-                        account_id=debt["account_id"],
-                        amount=principal,
-                        description=f"{base_label} — capital"[:200],
-                        date=payload.date,
-                    )
-                    label_ids = await validate_transaction_payload(conn, income_payload)
-                    tx_id = await insert_transaction(conn, income_payload, label_ids)
-                if payment_account_id is not None and total > 0:
-                    await get_account_row(
-                        conn, payment_account_id, "Compte de prélèvement introuvable"
-                    )
-                    expense_payload = TransactionIn(
-                        type="expense",
-                        account_id=payment_account_id,
-                        amount=total,
-                        description=base_label[:200],
-                        date=payload.date,
-                    )
-                    label_ids = await validate_transaction_payload(
-                        conn, expense_payload
-                    )
-                    expense_tx = await insert_transaction(
-                        conn, expense_payload, label_ids
-                    )
-                    if tx_id is None:
-                        tx_id = expense_tx
-            elif debt["account_id"] is not None and total > 0:
-                tx_type = "expense" if debt["direction"] == "i_owe" else "income"
-                description = base_label
-                if interest or insurance:
-                    parts = [f"capital {principal:.2f}"]
-                    if interest:
-                        parts.append(f"intérêts {interest:.2f}")
-                    if insurance:
-                        parts.append(f"assurance {insurance:.2f}")
-                    description = f"{base_label} ({', '.join(parts)})"
-                tx_payload = TransactionIn(
-                    type=tx_type,
+    principal = float(payload.principal or 0)
+    interest = float(payload.interest or 0)
+    insurance = float(payload.insurance or 0)
+    total = float(payload.amount or 0)
+    if principal > remaining + 1e-9:
+        raise HTTPException(
+            status_code=400,
+            detail="Le capital remboursé dépasse le reste dû",
+        )
+    payment_account_id = payload.payment_account_id
+    if payment_account_id is None:
+        payment_account_id = debt["payment_account_id"]
+
+    capital_tx_id: int | None = None
+    expense_tx_id: int | None = existing_expense_tx_id
+    tx_id: int | None = existing_expense_tx_id
+
+    create_txs = payload.create_transaction or existing_expense_tx_id is not None
+    if create_txs:
+        base_label = (
+            f"Remboursement {debt['name']}"
+            + (f" ({debt['counterparty']})" if debt["counterparty"] else "")
+        )
+        if linked_account is not None and linked_account["type"] in (
+            "pret",
+            "credit",
+        ):
+            # Capital repayment raises the signed balance toward zero (loan or card).
+            if principal > 0:
+                income_payload = TransactionIn(
+                    type="income",
                     account_id=debt["account_id"],
-                    amount=total,
-                    description=description[:200],
+                    amount=principal,
+                    description=f"{base_label} — capital"[:200],
                     date=payload.date,
                 )
-                label_ids = await validate_transaction_payload(conn, tx_payload)
-                tx_id = await insert_transaction(conn, tx_payload, label_ids)
+                label_ids = await validate_transaction_payload(conn, income_payload)
+                capital_tx_id = await insert_transaction(
+                    conn, income_payload, label_ids
+                )
+                if tx_id is None:
+                    tx_id = capital_tx_id
+            if (
+                existing_expense_tx_id is None
+                and payload.create_transaction
+                and payment_account_id is not None
+                and total > 0
+            ):
+                await get_account_row(
+                    conn, payment_account_id, "Compte de prélèvement introuvable"
+                )
+                expense_payload = TransactionIn(
+                    type="expense",
+                    account_id=payment_account_id,
+                    amount=total,
+                    description=base_label[:200],
+                    date=payload.date,
+                )
+                label_ids = await validate_transaction_payload(conn, expense_payload)
+                expense_tx_id = await insert_transaction(
+                    conn, expense_payload, label_ids
+                )
+                if tx_id is None:
+                    tx_id = expense_tx_id
+            elif existing_expense_tx_id is not None:
+                expense_tx_id = existing_expense_tx_id
+                tx_id = existing_expense_tx_id
+        elif (
+            existing_expense_tx_id is None
+            and payload.create_transaction
+            and debt["account_id"] is not None
+            and total > 0
+        ):
+            tx_type = "expense" if debt["direction"] == "i_owe" else "income"
+            description = base_label
+            if interest or insurance:
+                parts = [f"capital {principal:.2f}"]
+                if interest:
+                    parts.append(f"intérêts {interest:.2f}")
+                if insurance:
+                    parts.append(f"assurance {insurance:.2f}")
+                description = f"{base_label} ({', '.join(parts)})"
+            tx_payload = TransactionIn(
+                type=tx_type,
+                account_id=debt["account_id"],
+                amount=total,
+                description=description[:200],
+                date=payload.date,
+            )
+            label_ids = await validate_transaction_payload(conn, tx_payload)
+            tx_id = await insert_transaction(conn, tx_payload, label_ids)
+            expense_tx_id = tx_id
 
-        new_remaining = max(0.0, loan_schedule.round_money(remaining - principal))
-        await conn.execute(
-            """
-            UPDATE debts
-            SET remaining_amount = ?, updated_at = datetime('now')
-            WHERE id = ?
-            """,
-            (new_remaining, debt_id),
-        )
-        cursor = await conn.execute(
-            """
-            INSERT INTO debt_payments
-                (debt_id, amount, date, transaction_id, note,
-                 principal_amount, interest_amount, insurance_amount)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                debt_id,
-                total,
-                payload.date,
-                tx_id,
-                payload.note.strip(),
-                principal,
-                interest,
-                insurance,
-            ),
-        )
-        payment_id = cursor.lastrowid
-        await conn.commit()
-        shaped = await fetch_debt(conn, debt_id)
-        shaped["payment"] = {
+    new_remaining = max(0.0, loan_schedule.round_money(remaining - principal))
+    await conn.execute(
+        """
+        UPDATE debts
+        SET remaining_amount = ?, updated_at = datetime('now')
+        WHERE id = ?
+        """,
+        (new_remaining, debt_id),
+    )
+    cursor = await conn.execute(
+        """
+        INSERT INTO debt_payments
+            (debt_id, amount, date, transaction_id, note,
+             principal_amount, interest_amount, insurance_amount)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            debt_id,
+            total,
+            payload.date,
+            tx_id,
+            payload.note.strip(),
+            principal,
+            interest,
+            insurance,
+        ),
+    )
+    payment_id = cursor.lastrowid
+    return {
+        "payment": {
             "id": payment_id,
             "amount": total,
             "principal": principal,
@@ -4908,8 +5327,72 @@ async def create_debt_payment(debt_id: int, payload: DebtPaymentIn) -> dict[str,
             "date": payload.date,
             "transaction_id": tx_id,
             "note": payload.note.strip(),
-        }
+        },
+        "tx_id": tx_id,
+        "expense_tx_id": expense_tx_id,
+        "capital_tx_id": capital_tx_id,
+    }
+
+
+@app.post("/api/debts/{debt_id}/payments", status_code=201)
+async def create_debt_payment(debt_id: int, payload: DebtPaymentIn) -> dict[str, Any]:
+    async with db.get_connection() as conn:
+        result = await apply_debt_payment(conn, debt_id, payload)
+        await conn.commit()
+        shaped = await fetch_debt(conn, debt_id)
+        shaped["payment"] = result["payment"]
         return shaped
+
+
+def debt_payment_from_next(
+    next_payment: dict[str, Any] | None,
+    *,
+    date: str,
+    amount_override: float | None = None,
+    payment_account_id: int | None = None,
+    note: str = "",
+) -> DebtPaymentIn:
+    """Build a DebtPaymentIn from schedule next_payment, optionally scaling total."""
+    if not next_payment:
+        if amount_override is None or amount_override <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Impossible de calculer l’échéance de remboursement",
+            )
+        return DebtPaymentIn(
+            amount=amount_override,
+            date=date,
+            payment_account_id=payment_account_id,
+            note=note,
+            create_transaction=True,
+        )
+
+    principal = float(next_payment.get("principal") or 0)
+    interest = float(next_payment.get("interest") or 0)
+    insurance = float(next_payment.get("insurance") or 0)
+    total = float(
+        next_payment.get("total")
+        or loan_schedule.round_money(principal + interest + insurance)
+    )
+    if amount_override is not None and abs(amount_override - total) > 0.02 and total > 0:
+        factor = amount_override / total
+        principal = loan_schedule.round_money(principal * factor)
+        interest = loan_schedule.round_money(interest * factor)
+        insurance = loan_schedule.round_money(insurance * factor)
+        diff = loan_schedule.round_money(
+            amount_override - (principal + interest + insurance)
+        )
+        principal = loan_schedule.round_money(principal + diff)
+
+    return DebtPaymentIn(
+        principal=principal,
+        interest=interest,
+        insurance=insurance,
+        date=date,
+        payment_account_id=payment_account_id,
+        note=note,
+        create_transaction=True,
+    )
 
 
 async def _table_columns(conn: Any, table: str) -> list[str]:

@@ -481,6 +481,25 @@ async def _migration_14_credit_card_modes(conn: aiosqlite.Connection) -> None:
         await conn.execute("ALTER TABLE accounts ADD COLUMN card_settle_day INTEGER")
 
 
+async def _migration_15_tx_scheduled_match(conn: aiosqlite.Connection) -> None:
+    """Link an existing transaction to a scheduled payment (rapprochement)."""
+    if not await _column_exists(conn, "transactions", "scheduled_payment_id"):
+        await conn.execute(
+            """
+            ALTER TABLE transactions ADD COLUMN scheduled_payment_id INTEGER
+                REFERENCES scheduled_payments(id) ON DELETE SET NULL
+            """
+        )
+
+
+async def _migration_16_tx_notes(conn: aiosqlite.Connection) -> None:
+    """Optional free-text observation on transactions."""
+    if not await _column_exists(conn, "transactions", "notes"):
+        await conn.execute(
+            "ALTER TABLE transactions ADD COLUMN notes TEXT NOT NULL DEFAULT ''"
+        )
+
+
 Migration = Callable[[aiosqlite.Connection], Awaitable[None]]
 
 MIGRATIONS: list[Migration] = [
@@ -498,6 +517,8 @@ MIGRATIONS: list[Migration] = [
     _migration_12_scheduled_debt_link,
     _migration_13_drop_especes,
     _migration_14_credit_card_modes,
+    _migration_15_tx_scheduled_match,
+    _migration_16_tx_notes,
 ]
 
 

@@ -96,6 +96,22 @@ def test_validations(client):
         assert response.status_code == 422, extra
 
 
+def test_transaction_list_day_balances_for_account(client, accounts):
+    account = accounts("Courant", initial_balance=100)
+    post_tx(client, type="expense", account_id=account["id"], amount=30, date="2026-03-05")
+    post_tx(client, type="income", account_id=account["id"], amount=50, date="2026-03-05")
+    post_tx(client, type="expense", account_id=account["id"], amount=10, date="2026-03-06")
+
+    data = client.get(
+        "/api/transactions", params={"account_id": account["id"], "limit": 50}
+    ).json()
+    assert data["day_balances"]["2026-03-05"] == 120
+    assert data["day_balances"]["2026-03-06"] == 110
+
+    global_list = client.get("/api/transactions", params={"limit": 50}).json()
+    assert global_list.get("day_balances") == {}
+
+
 def test_excluded_account_is_ignored_by_dashboard(client, accounts):
     shown = accounts("Courant", initial_balance=100)
     hidden = create(client, name="Pro", initial_balance=1000, excluded=True)
@@ -260,6 +276,34 @@ def post_tx(client, **payload):
     return response.json()
 
 
+def test_transaction_notes_round_trip(client, accounts):
+    account = accounts("Courant", initial_balance=100)
+    created = post_tx(
+        client,
+        type="expense",
+        account_id=account["id"],
+        amount=12.5,
+        date="2026-03-05",
+        description="Course",
+        notes="Ticket Carrefour à classer",
+    )
+    assert created["notes"] == "Ticket Carrefour à classer"
+    updated = client.put(
+        f"/api/transactions/{created['id']}",
+        json={
+            "type": "expense",
+            "account_id": account["id"],
+            "amount": 12.5,
+            "date": "2026-03-05",
+            "description": "Course",
+            "notes": "Classé",
+        },
+    ).json()
+    assert updated["notes"] == "Classé"
+    fetched = client.get(f"/api/transactions/{created['id']}").json()
+    assert fetched["notes"] == "Classé"
+
+
 def summary(client, account_id, **params):
     response = client.get(f"/api/accounts/{account_id}/summary", params=params)
     assert response.status_code == 200, response.text
@@ -276,13 +320,35 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
     post_tx(client, type="expense", account_id=other["id"], amount=70, date="2026-03-06")
 
     data = summary(client, main["id"], month="2026-03")
-    assert data == {"month": "2026-03", "income": 500, "expense": 50, "net": 450}
-    assert summary(client, main["id"], month="2026-04")["expense"] == 99
+    assert data["month"] == "2026-03"
+    assert data["income"] == 500
+    assert data["expense"] == 50
+    assert data["net"] == 450
+    assert data["previous"] == {
+        "month": "2026-02",
+        "income": 0,
+        "expense": 0,
+        "net": 0,
+    }
+    april = summary(client, main["id"], month="2026-04")
+    assert april["expense"] == 99
+    assert april["previous"] == {
+        "month": "2026-03",
+        "income": 500,
+        "expense": 50,
+        "net": 450,
+    }
     assert summary(client, main["id"], month="2026-02") == {
         "month": "2026-02",
         "income": 0,
         "expense": 0,
         "net": 0,
+        "previous": {
+            "month": "2026-01",
+            "income": 0,
+            "expense": 0,
+            "net": 0,
+        },
     }
 
 

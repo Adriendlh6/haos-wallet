@@ -56,7 +56,7 @@ def test_csv_import_french_bank_debit_credit(client, accounts):
     csv_text = (
         "Date;Libellé;Débit;Crédit\n"
         "01/03/2024;Courses;15,90;\n"
-        "02/03/2024;Virement salaire;;1500,00\n"
+        "02/03/2024;Salaire;;1500,00\n"
         "01/03/2024;Courses;15,90;\n"
     )
     mapping = {
@@ -200,3 +200,156 @@ def test_csv_import_rejects_missing_account(client):
         },
     )
     assert response.status_code == 400
+
+
+def test_csv_transfer_detection_and_commit_two_legs(client, accounts):
+    courant = accounts("Courant", initial_balance=1000)
+    livret = accounts("Livret", initial_balance=100)
+    csv_text = (
+        "Date;Libellé;Montant\n"
+        "01/04/2024;VIR SEPA vers Livret;-150,00\n"
+        "02/04/2024;Virement depuis Courant;80,00\n"
+    )
+    mapping = {
+        "date": "Date",
+        "description": "Libellé",
+        "amount": "Montant",
+    }
+    options = {
+        "delimiter": ";",
+        "decimal": ",",
+        "date_format": "DD/MM/YYYY",
+    }
+
+    preview = client.post(
+        "/api/transactions/import/csv/preview",
+        json={
+            "content": csv_text,
+            "account_id": courant["id"],
+            "mapping": mapping,
+            "options": options,
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    assert data["summary"]["transfer"] == 2
+    assert data["summary"]["ok"] == 2
+    out_row, in_row = data["rows"]
+    assert out_row["transfer_suggested"] is True
+    assert out_row["transfer_role"] == "out"
+    assert out_row["to_account_id"] == livret["id"]
+    assert out_row["to_account_name"] == "Livret"
+    assert in_row["transfer_suggested"] is True
+    assert in_row["transfer_role"] == "in"
+    # Peer « Courant » is the import account → falls back to missing peer.
+    assert in_row["to_account_id"] is None
+
+    # Import outgoing on Courant; incoming on Livret with peer Courant.
+    commit_out = client.post(
+        "/api/transactions/import/csv",
+        json={
+            "content": csv_text,
+            "account_id": courant["id"],
+            "mapping": mapping,
+            "options": options,
+            "import_indexes": [1],
+        },
+    )
+    assert commit_out.status_code == 200, commit_out.text
+    assert commit_out.json()["imported"] == 1
+
+    listed_courant = client.get(f"/api/transactions?account_id={courant['id']}")
+    assert listed_courant.status_code == 200
+    txs_c = listed_courant.json()["items"]
+    assert len(txs_c) == 1
+    assert txs_c[0]["type"] == "transfer"
+    assert txs_c[0]["transfer_id"] is not None
+    assert txs_c[0]["transfer_to_account_id"] == livret["id"]
+
+    listed_livret = client.get(f"/api/transactions?account_id={livret['id']}")
+    txs_l = listed_livret.json()["items"]
+    assert len(txs_l) == 1
+    assert txs_l[0]["transfer_id"] == txs_c[0]["transfer_id"]
+    assert txs_l[0]["type"] == "transfer"
+
+    # Credit on Livret: peer resolved from « depuis Courant »
+    csv_in = (
+        "Date;Libellé;Montant\n"
+        "02/04/2024;Virement depuis Courant;80,00\n"
+    )
+    preview_in = client.post(
+        "/api/transactions/import/csv/preview",
+        json={
+            "content": csv_in,
+            "account_id": livret["id"],
+            "mapping": mapping,
+            "options": options,
+        },
+    )
+    assert preview_in.status_code == 200, preview_in.text
+    row = preview_in.json()["rows"][0]
+    assert row["transfer_role"] == "in"
+    assert row["to_account_id"] == courant["id"]
+    assert row["transfer_source_id"] == courant["id"]
+    assert row["transfer_dest_id"] == livret["id"]
+
+    commit_in = client.post(
+        "/api/transactions/import/csv",
+        json={
+            "content": csv_in,
+            "account_id": livret["id"],
+            "mapping": mapping,
+            "options": options,
+            "import_indexes": [1],
+        },
+    )
+    assert commit_in.status_code == 200, commit_in.text
+    assert commit_in.json()["imported"] == 1
+
+
+def test_csv_transfer_rejects_same_account_and_currency(client, accounts):
+    eur = accounts("Euro A")
+    usd = accounts("Dollar", currency="USD")
+    csv_text = "Date;Libellé;Montant\n01/04/2024;VIR vers Dollar;-10,00\n"
+    mapping = {"date": "Date", "description": "Libellé", "amount": "Montant"}
+    options = {
+        "delimiter": ";",
+        "decimal": ",",
+        "date_format": "DD/MM/YYYY",
+    }
+
+    same = client.post(
+        "/api/transactions/import/csv/preview",
+        json={
+            "content": "Date;Libellé;Montant\n01/04/2024;VIR vers Euro A;-10,00\n",
+            "account_id": eur["id"],
+            "mapping": mapping,
+            "options": options,
+            "default_transfer_account_id": eur["id"],
+        },
+    )
+    assert same.status_code == 400
+
+    currency = client.post(
+        "/api/transactions/import/csv/preview",
+        json={
+            "content": csv_text,
+            "account_id": eur["id"],
+            "mapping": mapping,
+            "options": options,
+            "default_transfer_account_id": usd["id"],
+        },
+    )
+    assert currency.status_code == 400
+
+    missing_peer_commit = client.post(
+        "/api/transactions/import/csv",
+        json={
+            "content": "Date;Libellé;Montant\n01/04/2024;VIR interne;-10,00\n",
+            "account_id": eur["id"],
+            "mapping": mapping,
+            "options": options,
+            "import_indexes": [1],
+        },
+    )
+    assert missing_peer_commit.status_code == 400

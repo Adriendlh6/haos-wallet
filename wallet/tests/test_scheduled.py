@@ -319,3 +319,64 @@ def test_delete_and_account_cascade(client, accounts):
 
     assert client.delete(f"/api/accounts/{other['id']}").status_code == 204
     assert client.get("/api/scheduled").json() == []
+
+
+def test_match_links_existing_transaction_without_duplicate(client, accounts):
+    account = accounts("Courant", initial_balance=500)
+    payment = make_payment(
+        client, account["id"], name="Loyer", amount=100, start_date=iso(-2)
+    )
+    tx = client.post(
+        "/api/transactions",
+        json={
+            "type": "expense",
+            "account_id": account["id"],
+            "amount": 100,
+            "description": "Loyer banque",
+            "date": iso(-1),
+        },
+    ).json()
+    before = client.get("/api/transactions", params={"account_id": account["id"]}).json()
+    assert before["total"] == 1
+
+    matched = client.post(
+        f"/api/scheduled/{payment['id']}/match",
+        json={"transaction_id": tx["id"]},
+    )
+    assert matched.status_code == 200, matched.text
+    body = matched.json()
+    assert body["scheduled"]["occurrences_done"] == 1
+    assert body["transaction"]["scheduled_payment_id"] == payment["id"]
+    assert body["transaction"]["scheduled_name"] == "Loyer"
+    assert client.get(f"/api/accounts/{account['id']}").json()["balance"] == pytest.approx(
+        400
+    )
+
+    after = client.get("/api/transactions", params={"account_id": account["id"]}).json()
+    assert after["total"] == 1
+
+    again = client.post(
+        f"/api/scheduled/{payment['id']}/match",
+        json={"transaction_id": tx["id"]},
+    )
+    assert again.status_code == 400
+
+
+def test_match_rejects_type_mismatch(client, accounts):
+    account = accounts("Courant", initial_balance=500)
+    payment = make_payment(client, account["id"], type="expense", amount=50)
+    income = client.post(
+        "/api/transactions",
+        json={
+            "type": "income",
+            "account_id": account["id"],
+            "amount": 50,
+            "description": "Salaire",
+            "date": iso(0),
+        },
+    ).json()
+    response = client.post(
+        f"/api/scheduled/{payment['id']}/match",
+        json={"transaction_id": income["id"]},
+    )
+    assert response.status_code == 400

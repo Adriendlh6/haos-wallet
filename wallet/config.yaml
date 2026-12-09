@@ -1,5 +1,5 @@
 name: "HA Finances"
-version: "1.15.1"
+version: "1.15.7"
 slug: wallet
 description: >-
   Application de finances personnelles inspirée de BudgetBakers Wallet.

@@ -4,6 +4,38 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>HA Finances</title>
+    <script>
+      (function () {
+        var themeKey = "wallet-theme";
+        var accentKey = "wallet-accent";
+        var theme = "auto";
+        var accent = "green";
+        try {
+          theme = localStorage.getItem(themeKey) || "auto";
+          accent = localStorage.getItem(accentKey) || "green";
+        } catch (e) {}
+        if (theme !== "light" && theme !== "dark" && theme !== "auto") theme = "auto";
+        if (
+          accent !== "green" &&
+          accent !== "pink" &&
+          accent !== "blue" &&
+          accent !== "orange" &&
+          accent !== "red"
+        ) {
+          accent = "green";
+        }
+        var resolved = theme;
+        if (theme === "auto") {
+          resolved =
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+        }
+        document.documentElement.setAttribute("data-theme", resolved);
+        document.documentElement.setAttribute("data-accent", accent);
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -346,7 +378,7 @@
                 <input
                   id="ad-q"
                   type="search"
-                  placeholder="Rechercher (description, catégorie)"
+                  placeholder="Rechercher (libellé, catégorie)"
                   aria-label="Recherche"
                   maxlength="200"
                 />
@@ -378,6 +410,26 @@
                   <input id="ad-to" type="date" />
                 </label>
                 <button class="btn ghost small" id="ad-reset" type="button">Réinitialiser</button>
+              </div>
+              <div class="ad-bulk-bar" id="ad-bulk-bar" hidden>
+                <span id="ad-bulk-count" class="ad-bulk-count">0 sélectionnée</span>
+                <div class="ad-bulk-actions">
+                  <button class="btn ghost small" type="button" id="ad-bulk-reconcile">
+                    Pointer
+                  </button>
+                  <button class="btn ghost small" type="button" id="ad-bulk-unreconcile">
+                    Dépointer
+                  </button>
+                  <button class="btn ghost small" type="button" id="ad-bulk-category">
+                    Catégorie
+                  </button>
+                  <button class="btn ghost small danger" type="button" id="ad-bulk-delete">
+                    Supprimer
+                  </button>
+                  <button class="btn ghost small" type="button" id="ad-bulk-cancel">
+                    Annuler
+                  </button>
+                </div>
               </div>
               <div id="ad-tx-list" class="list"></div>
               <div class="load-more">
@@ -446,7 +498,7 @@
             <input
               id="f-q"
               type="search"
-              placeholder="Rechercher (description, catégorie)"
+              placeholder="Rechercher (libellé, catégorie)"
               aria-label="Recherche"
               maxlength="200"
             />
@@ -1239,6 +1291,96 @@
       </form>
     </dialog>
 
+    <dialog id="tx-detail-dialog">
+      <div class="tx-detail">
+        <div class="tx-detail-head">
+          <button
+            class="btn ghost icon-btn tx-detail-close"
+            type="button"
+            id="btn-tx-detail-close"
+            data-close="tx-detail-dialog"
+            aria-label="Fermer"
+            title="Fermer"
+          >
+            ×
+          </button>
+          <h2>Détail de l’opération</h2>
+          <div class="tx-detail-nav">
+            <button
+              class="btn ghost icon-btn"
+              type="button"
+              id="btn-tx-detail-prev"
+              aria-label="Opération précédente"
+              title="Précédente"
+            >
+              ‹
+            </button>
+            <button
+              class="btn ghost icon-btn"
+              type="button"
+              id="btn-tx-detail-next"
+              aria-label="Opération suivante"
+              title="Suivante"
+            >
+              ›
+            </button>
+          </div>
+        </div>
+        <dl class="tx-detail-facts" id="tx-detail-facts"></dl>
+        <input type="hidden" id="tx-detail-id" />
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" id="btn-tx-detail-reconcile">
+            Pointer
+          </button>
+          <button class="btn ghost" type="button" id="btn-tx-detail-match">
+            Rapprocher
+          </button>
+          <button class="btn primary" type="button" id="btn-tx-detail-edit">
+            Modifier
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="tx-match-scheduled-dialog">
+      <form id="tx-match-scheduled-form" method="dialog">
+        <h2>Rapprocher d’un paiement planifié</h2>
+        <input type="hidden" id="tx-match-transaction-id" />
+        <p class="hint">
+          Lie cette opération à une échéance récurrente (sans créer de doublon).
+        </p>
+        <label>
+          Paiement planifié
+          <select id="tx-match-scheduled-select" required></select>
+        </label>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="tx-match-scheduled-dialog">
+            Annuler
+          </button>
+          <button class="btn primary" type="submit">Rapprocher</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="ad-bulk-category-dialog">
+      <form id="ad-bulk-category-form" method="dialog">
+        <h2>Catégorie groupée</h2>
+        <p class="hint" id="ad-bulk-category-hint">
+          Appliquer une catégorie aux opérations sélectionnées.
+        </p>
+        <label>
+          Catégorie
+          <select id="ad-bulk-category-select"></select>
+        </label>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="ad-bulk-category-dialog">
+            Annuler
+          </button>
+          <button class="btn primary" type="submit">Appliquer</button>
+        </div>
+      </form>
+    </dialog>
+
     <!-- Transaction -->
     <dialog id="transaction-dialog">
       <form id="transaction-form" method="dialog">
@@ -1297,7 +1439,7 @@
         </div>
 
         <label>
-          Description
+          Libellé
           <input
             id="transaction-description"
             maxlength="200"
@@ -1306,6 +1448,30 @@
           />
           <datalist id="transaction-description-list"></datalist>
         </label>
+
+        <label id="tx-observation-field">
+          Observation
+          <textarea
+            id="transaction-notes"
+            maxlength="2000"
+            rows="3"
+            placeholder="Précision, contexte…"
+          ></textarea>
+        </label>
+
+        <div class="tx-attach-placeholder" aria-disabled="true">
+          <input
+            id="transaction-attachment"
+            type="file"
+            accept="image/*,.pdf"
+            disabled
+            tabindex="-1"
+          />
+          <p>
+            Ajouter une pièce jointe (facture, ticket…) —
+            <em>bientôt disponible</em>
+          </p>
+        </div>
 
         <label id="tx-category-field">
           Catégorie
@@ -1759,6 +1925,74 @@
       <div class="settings">
         <h2>Paramètres</h2>
         <section class="settings-section">
+          <h3>Interface</h3>
+          <p class="hint">Apparence de l’application sur cet appareil.</p>
+          <label class="field-label">Thème</label>
+          <div class="seg" role="radiogroup" aria-label="Thème">
+            <label class="seg-option">
+              <input type="radio" name="settings-theme" value="auto" checked />
+              <span>Auto</span>
+            </label>
+            <label class="seg-option">
+              <input type="radio" name="settings-theme" value="light" />
+              <span>Clair</span>
+            </label>
+            <label class="seg-option">
+              <input type="radio" name="settings-theme" value="dark" />
+              <span>Sombre</span>
+            </label>
+          </div>
+          <label class="field-label">Couleur</label>
+          <div class="accent-swatches" role="radiogroup" aria-label="Couleur d’accent">
+            <label class="accent-swatch" data-accent="green" title="Vert">
+              <input
+                type="radio"
+                name="settings-accent"
+                value="green"
+                checked
+                aria-label="Vert"
+              />
+              <span></span>
+            </label>
+            <label class="accent-swatch" data-accent="pink" title="Rose">
+              <input
+                type="radio"
+                name="settings-accent"
+                value="pink"
+                aria-label="Rose"
+              />
+              <span></span>
+            </label>
+            <label class="accent-swatch" data-accent="blue" title="Bleu">
+              <input
+                type="radio"
+                name="settings-accent"
+                value="blue"
+                aria-label="Bleu"
+              />
+              <span></span>
+            </label>
+            <label class="accent-swatch" data-accent="orange" title="Orange">
+              <input
+                type="radio"
+                name="settings-accent"
+                value="orange"
+                aria-label="Orange"
+              />
+              <span></span>
+            </label>
+            <label class="accent-swatch" data-accent="red" title="Rouge">
+              <input
+                type="radio"
+                name="settings-accent"
+                value="red"
+                aria-label="Rouge"
+              />
+              <span></span>
+            </label>
+          </div>
+        </section>
+        <section class="settings-section">
           <h3>Paiements planifiés</h3>
           <p class="hint">
             Abonnements, loyers, salaires : validez chaque échéance en un geste.
@@ -1880,6 +2114,16 @@
           Compte
           <select id="csv-import-account" required></select>
         </label>
+        <label>
+          Compte virement par défaut
+          <select id="csv-import-transfer-account">
+            <option value="">—</option>
+          </select>
+        </label>
+        <p class="hint">
+          Les libellés contenant « Vir » sont proposés comme virements. Le compte
+          par défaut sert si « vers / depuis » ne matche pas un compte.
+        </p>
         <div class="csv-import-options">
           <label>
             Séparateur
@@ -1946,6 +2190,12 @@
             </select>
           </label>
           <label>
+            Compte destination (optionnel)
+            <select id="csv-map-to-account">
+              <option value="">—</option>
+            </select>
+          </label>
+          <label>
             Catégorie (optionnel)
             <select id="csv-map-category">
               <option value="">—</option>
@@ -1972,12 +2222,13 @@
                 <th>Type</th>
                 <th>Montant</th>
                 <th>Libellé</th>
+                <th>Virement</th>
               </tr>
             </thead>
             <tbody id="csv-preview-body"></tbody>
           </table>
         </div>
-        <div class="dialog-actions">
+        <div class="dialog-actions csv-import-footer">
           <button class="btn ghost" type="button" data-close="csv-import-dialog">
             Annuler
           </button>
@@ -2011,7 +2262,13 @@
       </form>
     </div>
 
-    <div id="toast" class="toast" hidden></div>
+    <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+    <div id="app-busy" class="app-busy" hidden aria-hidden="true" aria-busy="true">
+      <div class="app-busy-card">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="app-busy-label">Chargement…</span>
+      </div>
+    </div>
     <script src="static/app.js"></script>
   </body>
 </html>
