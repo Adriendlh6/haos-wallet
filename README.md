@@ -52,9 +52,9 @@ Les données (comptes / transactions) sont conservées dans le volume de l’add
 
 ## Feuille de route
 
-Livré : comptes, transactions, virements, catégories, étiquettes, filtres, tableau de bord, budgets, statistiques, paiements planifiés, modèles, multi-utilisateur optionnel, objectifs et dettes, import/export JSON complet de l’espace courant. 
+Livré : comptes, transactions, virements, catégories, étiquettes, filtres, tableau de bord, budgets, statistiques, paiements planifiés, modèles, multi-utilisateur optionnel, objectifs et dettes, import/export JSON complet de l’espace courant, import/export CSV des opérations. 
 
-À venir : export/import CSV, multi-devises, capteurs Home Assistant, suivi crypto,...
+À venir : multi-devises, capteurs Home Assistant, suivi crypto,...
 
 ## Licence
 

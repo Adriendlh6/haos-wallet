@@ -4261,6 +4261,318 @@
     }
   });
 
+  const csvImport = {
+    content: "",
+    headers: [],
+    previewOk: 0,
+  };
+
+  function fillCsvColumnSelect(select, headers, includeBlank) {
+    const previous = select.value;
+    select.innerHTML = "";
+    if (includeBlank) {
+      const blank = document.createElement("option");
+      blank.value = "";
+      blank.textContent = "—";
+      select.appendChild(blank);
+    }
+    headers.forEach((header) => {
+      const option = document.createElement("option");
+      option.value = header;
+      option.textContent = header;
+      select.appendChild(option);
+    });
+    if (previous && headers.includes(previous)) {
+      select.value = previous;
+    }
+  }
+
+  function guessCsvHeader(headers, candidates) {
+    const lowered = headers.map((header) => ({
+      raw: header,
+      key: header.toLowerCase(),
+    }));
+    for (const candidate of candidates) {
+      const hit = lowered.find((entry) => entry.key === candidate);
+      if (hit) return hit.raw;
+    }
+    for (const candidate of candidates) {
+      const hit = lowered.find((entry) => entry.key.includes(candidate));
+      if (hit) return hit.raw;
+    }
+    return headers[0] || "";
+  }
+
+  function syncCsvAmountMode() {
+    const split = $("csv-map-amount-mode").value === "split";
+    $("csv-map-amount-wrap").hidden = split;
+    $("csv-map-debit-wrap").hidden = !split;
+    $("csv-map-credit-wrap").hidden = !split;
+  }
+
+  function buildCsvMapping() {
+    const split = $("csv-map-amount-mode").value === "split";
+    const mapping = {
+      date: $("csv-map-date").value,
+      description: $("csv-map-description").value,
+      category: $("csv-map-category").value || null,
+      type: $("csv-map-type").value || null,
+    };
+    if (split) {
+      mapping.debit = $("csv-map-debit").value || null;
+      mapping.credit = $("csv-map-credit").value || null;
+      mapping.amount = null;
+    } else {
+      mapping.amount = $("csv-map-amount").value;
+      mapping.debit = null;
+      mapping.credit = null;
+    }
+    return mapping;
+  }
+
+  function buildCsvPayload() {
+    return {
+      content: csvImport.content,
+      account_id: Number($("csv-import-account").value),
+      mapping: buildCsvMapping(),
+      options: {
+        delimiter: $("csv-import-delimiter").value || null,
+        decimal: $("csv-import-decimal").value,
+        date_format: $("csv-import-date-format").value,
+      },
+    };
+  }
+
+  function renderCsvPreview(preview) {
+    const body = $("csv-preview-body");
+    body.innerHTML = "";
+    preview.rows.forEach((row) => {
+      const tr = document.createElement("tr");
+      const statusLabel =
+        row.status === "ok"
+          ? "OK"
+          : row.status === "duplicate"
+            ? "Doublon"
+            : row.message || "Erreur";
+      tr.innerHTML = `
+        <td>${row.index}</td>
+        <td class="status-${row.status}">${statusLabel}</td>
+        <td>${row.date || "—"}</td>
+        <td>${row.type || "—"}</td>
+        <td>${row.amount != null ? row.amount : "—"}</td>
+        <td>${row.description || "—"}</td>
+      `;
+      body.appendChild(tr);
+    });
+    csvImport.previewOk = preview.summary.ok;
+    $("csv-import-summary").hidden = false;
+    $("csv-import-summary").textContent =
+      `${preview.summary.ok} à importer · ${preview.summary.duplicate} doublons · ${preview.summary.error} erreurs`;
+    $("csv-preview-wrap").hidden = false;
+    $("btn-csv-commit").disabled = preview.summary.ok === 0;
+    $("btn-csv-commit").textContent =
+      preview.summary.ok > 0
+        ? `Importer ${preview.summary.ok} ligne${preview.summary.ok > 1 ? "s" : ""}`
+        : "Importer";
+  }
+
+  async function openCsvImportDialog() {
+    if (!state.accounts.length) {
+      state.accounts = await api("api/accounts");
+    }
+    const active = state.accounts.filter((account) => !account.archived);
+    if (!active.length) {
+      showToast("Créez un compte avant d’importer un CSV");
+      return;
+    }
+    const select = $("csv-import-account");
+    select.innerHTML = active
+      .map(
+        (account) =>
+          `<option value="${account.id}">${escapeHtml(account.name)}</option>`
+      )
+      .join("");
+    csvImport.content = "";
+    csvImport.headers = [];
+    csvImport.previewOk = 0;
+    $("csv-import-file-name").textContent = "Aucun fichier";
+    $("csv-import-mapping").hidden = true;
+    $("csv-import-summary").hidden = true;
+    $("csv-preview-wrap").hidden = true;
+    $("csv-preview-body").innerHTML = "";
+    $("btn-csv-preview").disabled = true;
+    $("btn-csv-commit").disabled = true;
+    $("btn-csv-commit").textContent = "Importer";
+    $("csv-import-file").value = "";
+    $("settings-dialog").close();
+    $("csv-import-dialog").showModal();
+  }
+
+  $("btn-csv-export").addEventListener("click", async () => {
+    try {
+      const token = getToken();
+      const response = await fetch(apiUrl("api/transactions/export/csv"), {
+        headers: {
+          ...(token ? { "X-Wallet-Token": token } : {}),
+        },
+      });
+      if (response.status === 401) {
+        const text = await response.text();
+        let data = null;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch {
+          data = null;
+        }
+        if (data && data.detail === "locked") {
+          setToken("");
+          showLockScreen();
+          throw new LockedError();
+        }
+      }
+      if (!response.ok) {
+        const text = await response.text();
+        let data = null;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch {
+          data = null;
+        }
+        throw new Error(errorMessage(data && data.detail));
+      }
+      const blob = await response.blob();
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = "ha-finances-transactions.csv";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(href);
+      showToast("Export CSV téléchargé");
+    } catch (error) {
+      reportError(error);
+    }
+  });
+
+  $("btn-csv-import").addEventListener("click", () => {
+    openCsvImportDialog().catch(reportError);
+  });
+
+  $("csv-map-amount-mode").addEventListener("change", syncCsvAmountMode);
+
+  $("csv-import-file").addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    try {
+      csvImport.content = await file.text();
+      $("csv-import-file-name").textContent = file.name;
+      const inspected = await api("api/transactions/import/csv/inspect", {
+        method: "POST",
+        body: JSON.stringify({
+          content: csvImport.content,
+          delimiter: $("csv-import-delimiter").value || null,
+        }),
+      });
+      csvImport.headers = inspected.headers;
+      if (inspected.delimiter) {
+        $("csv-import-delimiter").value = inspected.delimiter;
+      }
+      const headers = inspected.headers;
+      fillCsvColumnSelect($("csv-map-date"), headers, false);
+      fillCsvColumnSelect($("csv-map-description"), headers, false);
+      fillCsvColumnSelect($("csv-map-amount"), headers, false);
+      fillCsvColumnSelect($("csv-map-debit"), headers, true);
+      fillCsvColumnSelect($("csv-map-credit"), headers, true);
+      fillCsvColumnSelect($("csv-map-type"), headers, true);
+      fillCsvColumnSelect($("csv-map-category"), headers, true);
+
+      const suggested = inspected.suggested_mapping;
+      if (suggested) {
+        $("csv-map-amount-mode").value = "amount";
+        $("csv-map-date").value = suggested.date;
+        $("csv-map-description").value = suggested.description;
+        $("csv-map-amount").value = suggested.amount;
+        if (suggested.type) $("csv-map-type").value = suggested.type;
+        if (suggested.category) $("csv-map-category").value = suggested.category;
+        $("csv-import-date-format").value = "YYYY-MM-DD";
+        $("csv-import-decimal").value = ".";
+      } else {
+        $("csv-map-date").value = guessCsvHeader(headers, [
+          "date",
+          "date opération",
+          "date operation",
+          "date comptable",
+        ]);
+        $("csv-map-description").value = guessCsvHeader(headers, [
+          "libelle",
+          "libellé",
+          "description",
+          "label",
+          "intitulé",
+          "intitule",
+        ]);
+        $("csv-map-amount").value = guessCsvHeader(headers, [
+          "montant",
+          "amount",
+          "somme",
+        ]);
+        const debit = guessCsvHeader(headers, ["debit", "débit"]);
+        const credit = guessCsvHeader(headers, ["credit", "crédit"]);
+        if (
+          headers.some((h) => /d[eé]bit/i.test(h)) &&
+          headers.some((h) => /cr[eé]dit/i.test(h))
+        ) {
+          $("csv-map-amount-mode").value = "split";
+          $("csv-map-debit").value = debit;
+          $("csv-map-credit").value = credit;
+        } else {
+          $("csv-map-amount-mode").value = "amount";
+        }
+      }
+      syncCsvAmountMode();
+      $("csv-import-mapping").hidden = false;
+      $("btn-csv-preview").disabled = false;
+      $("csv-import-summary").hidden = true;
+      $("csv-preview-wrap").hidden = true;
+      $("btn-csv-commit").disabled = true;
+    } catch (error) {
+      reportError(error);
+    }
+  });
+
+  $("btn-csv-pick-file").addEventListener("click", () => {
+    $("csv-import-file").click();
+  });
+
+  $("btn-csv-preview").addEventListener("click", async () => {
+    if (!csvImport.content || !$("csv-import-account").value) return;
+    try {
+      const preview = await api("api/transactions/import/csv/preview", {
+        method: "POST",
+        body: JSON.stringify(buildCsvPayload()),
+      });
+      renderCsvPreview(preview);
+    } catch (error) {
+      reportError(error);
+    }
+  });
+
+  $("btn-csv-commit").addEventListener("click", async () => {
+    if (!csvImport.content || !$("csv-import-account").value) return;
+    try {
+      const result = await api("api/transactions/import/csv", {
+        method: "POST",
+        body: JSON.stringify(buildCsvPayload()),
+      });
+      showToast(`${result.imported} opération${result.imported > 1 ? "s" : ""} importée${result.imported > 1 ? "s" : ""}`);
+      $("csv-import-dialog").close();
+      await refreshAll();
+    } catch (error) {
+      reportError(error);
+    }
+  });
+
   $("lock-setup-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const password = $("lock-setup-password").value;

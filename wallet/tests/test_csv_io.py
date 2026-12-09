@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import pytest
+
+from app import csv_io
+
+
+def test_detect_delimiter_semicolon():
+    text = "Date;Libellé;Débit;Crédit\n01/01/2024;A;10,00;\n"
+    assert csv_io.detect_delimiter(text) == ";"
+
+
+def test_parse_amount_french_decimal():
+    assert csv_io.parse_amount("1.234,56", ",") == pytest.approx(1234.56)
+    assert csv_io.parse_amount("-12,50", ",") == pytest.approx(-12.5)
+    assert csv_io.parse_amount("(9,99)", ",") == pytest.approx(-9.99)
+
+
+def test_parse_date_dd_mm_yyyy():
+    assert csv_io.parse_date("08/03/2024", "DD/MM/YYYY") == "2024-03-08"
+
+
+def test_normalize_debit_credit_rows():
+    mapping = csv_io.ColumnMapping(
+        date="Date",
+        description="Libellé",
+        debit="Débit",
+        credit="Crédit",
+    )
+    options = csv_io.ParseOptions(decimal=",", date_format="DD/MM/YYYY")
+    expense = csv_io.normalize_row(
+        {"Date": "01/02/2024", "Libellé": "Courses", "Débit": "12,50", "Crédit": ""},
+        mapping,
+        options,
+    )
+    assert expense["type"] == "expense"
+    assert expense["amount"] == 12.5
+    assert expense["signed_amount"] == -12.5
+
+    income = csv_io.normalize_row(
+        {"Date": "02/02/2024", "Libellé": "Salaire", "Débit": "", "Crédit": "2000,00"},
+        mapping,
+        options,
+    )
+    assert income["type"] == "income"
+    assert income["amount"] == 2000.0
+
+
+def test_read_csv_and_native_roundtrip_helpers():
+    text = "date,type,amount,description,category\n2024-01-01,expense,10.00,Pain,Alimentation\n"
+    delim, headers, rows = csv_io.read_csv_rows(text)
+    assert delim == ","
+    assert headers == list(csv_io.NATIVE_HEADERS)
+    assert len(rows) == 1
+    suggested = csv_io.suggest_native_mapping(headers)
+    assert suggested is not None
+    assert suggested.amount == "amount"
+
+    built = csv_io.build_native_csv(
+        [
+            {
+                "date": "2024-01-01",
+                "type": "expense",
+                "amount": 10,
+                "description": "Pain",
+                "category": "Alimentation",
+            }
+        ]
+    )
+    assert "date,type,amount,description,category" in built
+    assert "Pain" in built

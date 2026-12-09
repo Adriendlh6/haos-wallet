@@ -23,7 +23,7 @@ from pydantic import (
     model_validator,
 )
 
-from . import auth, db, loan_schedule, spaces
+from . import auth, csv_io, db, loan_schedule, spaces
 
 WWW_DIR = Path(__file__).resolve().parent.parent / "www"
 
@@ -347,7 +347,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.14.14")
+app = FastAPI(title="HA Finances", version="1.15.0")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -2129,6 +2129,309 @@ async def suggest_descriptions(
         }
         for row in picked
     ]
+
+
+class CsvImportMappingIn(BaseModel):
+    date: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    amount: str | None = None
+    debit: str | None = None
+    credit: str | None = None
+    category: str | None = None
+    type: str | None = None
+
+    @model_validator(mode="after")
+    def _amount_or_split(self) -> CsvImportMappingIn:
+        has_amount = bool(self.amount)
+        has_split = bool(self.debit or self.credit)
+        if has_amount == has_split:
+            raise ValueError("Indiquez soit amount, soit débit/crédit")
+        if self.debit and self.credit and self.debit == self.credit:
+            raise ValueError("Colonnes débit et crédit identiques")
+        return self
+
+
+class CsvImportOptionsIn(BaseModel):
+    delimiter: str | None = Field(default=None, max_length=1)
+    decimal: Literal[",", "."] = ","
+    date_format: Literal["YYYY-MM-DD", "DD/MM/YYYY"] = "DD/MM/YYYY"
+
+
+class CsvImportInspectIn(BaseModel):
+    content: str = Field(min_length=1)
+    delimiter: str | None = Field(default=None, max_length=1)
+
+
+class CsvImportPreviewIn(BaseModel):
+    content: str = Field(min_length=1)
+    account_id: int
+    mapping: CsvImportMappingIn
+    options: CsvImportOptionsIn = Field(default_factory=CsvImportOptionsIn)
+
+
+def _csv_mapping(payload: CsvImportMappingIn) -> csv_io.ColumnMapping:
+    return csv_io.ColumnMapping(
+        date=payload.date,
+        description=payload.description,
+        amount=payload.amount,
+        debit=payload.debit,
+        credit=payload.credit,
+        category=payload.category,
+        type=payload.type,
+    )
+
+
+def _csv_options(payload: CsvImportOptionsIn) -> csv_io.ParseOptions:
+    return csv_io.ParseOptions(
+        delimiter=payload.delimiter,
+        decimal=payload.decimal,
+        date_format=payload.date_format,
+    )
+
+
+async def _category_id_by_name(
+    conn: Any, name: str | None, tx_type: str
+) -> int | None:
+    if not name:
+        return None
+    cursor = await conn.execute(
+        """
+        SELECT id FROM categories
+        WHERE name = ? AND type = ?
+        ORDER BY id
+        LIMIT 1
+        """,
+        (name, tx_type),
+    )
+    row = await cursor.fetchone()
+    return int(row["id"]) if row else None
+
+
+async def _existing_tx_keys(conn: Any, account_id: int) -> set[tuple[str, float, str]]:
+    cursor = await conn.execute(
+        """
+        SELECT date, amount, description FROM transactions
+        WHERE account_id = ? AND transfer_id IS NULL
+        """,
+        (account_id,),
+    )
+    keys: set[tuple[str, float, str]] = set()
+    for row in await cursor.fetchall():
+        keys.add(
+            (
+                str(row["date"]),
+                round(float(row["amount"]), 2),
+                str(row["description"] or ""),
+            )
+        )
+    return keys
+
+
+async def _preview_csv_rows(
+    conn: Any, payload: CsvImportPreviewIn
+) -> dict[str, Any]:
+    await get_account_row(conn, payload.account_id, "Compte associé introuvable")
+    try:
+        delimiter, headers, raw_rows = csv_io.read_csv_rows(
+            payload.content, payload.options.delimiter
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    mapping = _csv_mapping(payload.mapping)
+    options = _csv_options(payload.options)
+    for field_name in (
+        mapping.date,
+        mapping.description,
+        mapping.amount,
+        mapping.debit,
+        mapping.credit,
+        mapping.category,
+        mapping.type,
+    ):
+        if field_name and field_name not in headers:
+            raise HTTPException(
+                status_code=400, detail=f"Colonne introuvable: {field_name}"
+            )
+
+    existing = await _existing_tx_keys(conn, payload.account_id)
+    seen_batch: set[tuple[str, float, str]] = set()
+    rows_out: list[dict[str, Any]] = []
+    summary = {"ok": 0, "duplicate": 0, "error": 0}
+
+    for index, raw in enumerate(raw_rows, start=1):
+        try:
+            normalized = csv_io.normalize_row(raw, mapping, options)
+        except ValueError as exc:
+            rows_out.append(
+                {
+                    "index": index,
+                    "status": "error",
+                    "message": str(exc),
+                    "date": None,
+                    "type": None,
+                    "amount": None,
+                    "description": None,
+                    "category": None,
+                    "category_id": None,
+                }
+            )
+            summary["error"] += 1
+            continue
+
+        key = (
+            normalized["date"],
+            normalized["signed_amount"],
+            normalized["description"],
+        )
+        if key in existing or key in seen_batch:
+            rows_out.append(
+                {
+                    "index": index,
+                    "status": "duplicate",
+                    "message": "Doublon",
+                    "date": normalized["date"],
+                    "type": normalized["type"],
+                    "amount": normalized["amount"],
+                    "description": normalized["description"],
+                    "category": normalized["category"],
+                    "category_id": None,
+                }
+            )
+            summary["duplicate"] += 1
+            continue
+
+        category_id = await _category_id_by_name(
+            conn, normalized["category"], normalized["type"]
+        )
+        seen_batch.add(key)
+        rows_out.append(
+            {
+                "index": index,
+                "status": "ok",
+                "message": "",
+                "date": normalized["date"],
+                "type": normalized["type"],
+                "amount": normalized["amount"],
+                "description": normalized["description"],
+                "category": normalized["category"],
+                "category_id": category_id,
+            }
+        )
+        summary["ok"] += 1
+
+    return {
+        "delimiter": delimiter,
+        "headers": headers,
+        "rows": rows_out,
+        "summary": summary,
+    }
+
+
+@app.post("/api/transactions/import/csv/inspect")
+async def csv_import_inspect(payload: CsvImportInspectIn) -> dict[str, Any]:
+    try:
+        delimiter, headers, rows = csv_io.read_csv_rows(
+            payload.content, payload.delimiter
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    suggested = csv_io.suggest_native_mapping(headers)
+    return {
+        "delimiter": delimiter,
+        "headers": headers,
+        "row_count": len(rows),
+        "suggested_mapping": (
+            {
+                "date": suggested.date,
+                "description": suggested.description,
+                "amount": suggested.amount,
+                "debit": suggested.debit,
+                "credit": suggested.credit,
+                "category": suggested.category,
+                "type": suggested.type,
+            }
+            if suggested
+            else None
+        ),
+    }
+
+
+@app.post("/api/transactions/import/csv/preview")
+async def csv_import_preview(payload: CsvImportPreviewIn) -> dict[str, Any]:
+    async with db.get_connection() as conn:
+        return await _preview_csv_rows(conn, payload)
+
+
+@app.post("/api/transactions/import/csv")
+async def csv_import_commit(payload: CsvImportPreviewIn) -> dict[str, Any]:
+    async with db.get_connection() as conn:
+        preview = await _preview_csv_rows(conn, payload)
+        account = await get_account_row(
+            conn, payload.account_id, "Compte associé introuvable"
+        )
+        ensure_account_open(account, set())
+        imported = 0
+        for row in preview["rows"]:
+            if row["status"] != "ok":
+                continue
+            tx_payload = TransactionIn(
+                type=row["type"],
+                account_id=payload.account_id,
+                amount=row["amount"],
+                description=row["description"] or "",
+                category_id=row["category_id"],
+                date=row["date"],
+            )
+            label_ids = await validate_transaction_payload(conn, tx_payload)
+            await insert_transaction(conn, tx_payload, label_ids)
+            imported += 1
+        await conn.commit()
+    return {
+        "imported": imported,
+        "summary": preview["summary"],
+        "rows": preview["rows"],
+    }
+
+
+@app.get("/api/transactions/export/csv")
+async def csv_export(
+    account_id: int | None = Query(default=None),
+) -> Response:
+    async with db.get_connection() as conn:
+        if account_id is not None:
+            await get_account_row(conn, account_id, "Compte associé introuvable")
+        sql = """
+            SELECT t.date, t.amount, t.description, c.name AS category_name
+            FROM transactions t
+            LEFT JOIN categories c ON c.id = t.category_id
+            WHERE t.transfer_id IS NULL
+        """
+        params: list[Any] = []
+        if account_id is not None:
+            sql += " AND t.account_id = ?"
+            params.append(account_id)
+        sql += " ORDER BY t.date ASC, t.id ASC"
+        cursor = await conn.execute(sql, params)
+        export_rows: list[dict[str, Any]] = []
+        for row in await cursor.fetchall():
+            amount = float(row["amount"])
+            export_rows.append(
+                {
+                    "date": row["date"],
+                    "type": "income" if amount >= 0 else "expense",
+                    "amount": abs(amount),
+                    "description": row["description"] or "",
+                    "category": row["category_name"] or "",
+                }
+            )
+    content = csv_io.build_native_csv(export_rows)
+    filename = "ha-finances-transactions.csv"
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get("/api/transactions/{transaction_id}")

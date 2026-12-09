@@ -1,0 +1,261 @@
+"""CSV import/export helpers for HA Finances transactions."""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+from dataclasses import dataclass
+from datetime import date as date_type
+from datetime import datetime
+from typing import Any, Literal
+
+NATIVE_HEADERS = ("date", "type", "amount", "description", "category")
+DATE_FORMATS = ("YYYY-MM-DD", "DD/MM/YYYY")
+DecimalSep = Literal[",", "."]
+DateFormat = Literal["YYYY-MM-DD", "DD/MM/YYYY"]
+
+_CURRENCY_RE = re.compile(r"[€$£\s\u00a0]")
+_TYPE_ALIASES = {
+    "expense": "expense",
+    "dépense": "expense",
+    "depense": "expense",
+    "debit": "expense",
+    "débit": "expense",
+    "income": "income",
+    "recette": "income",
+    "crédit": "income",
+    "credit": "income",
+}
+
+
+@dataclass(frozen=True)
+class ColumnMapping:
+    date: str
+    description: str
+    amount: str | None = None
+    debit: str | None = None
+    credit: str | None = None
+    category: str | None = None
+    type: str | None = None
+
+
+@dataclass(frozen=True)
+class ParseOptions:
+    delimiter: str | None = None
+    decimal: DecimalSep = ","
+    date_format: DateFormat = "DD/MM/YYYY"
+
+
+def detect_delimiter(text: str) -> str:
+    """Pick `;` or `,` from the first non-empty line."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        semis = stripped.count(";")
+        commas = stripped.count(",")
+        if semis >= commas and semis > 0:
+            return ";"
+        if commas > 0:
+            return ","
+        break
+    return ","
+
+
+def read_csv_rows(
+    text: str, delimiter: str | None = None
+) -> tuple[str, list[str], list[dict[str, str]]]:
+    """Parse CSV text into headers and row dicts (all values as strings)."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    delim = delimiter or detect_delimiter(text)
+    reader = csv.reader(io.StringIO(text), delimiter=delim)
+    try:
+        raw_headers = next(reader)
+    except StopIteration as exc:
+        raise ValueError("CSV vide") from exc
+    if not raw_headers or not any(str(cell).strip() for cell in raw_headers):
+        raise ValueError("CSV sans en-têtes")
+
+    clean_names: list[str] = []
+    seen: dict[str, int] = {}
+    for raw in raw_headers:
+        name = str(raw).strip() if raw is not None else ""
+        if not name:
+            name = "colonne"
+        count = seen.get(name, 0)
+        seen[name] = count + 1
+        clean_names.append(name if count == 0 else f"{name}_{count + 1}")
+
+    rows: list[dict[str, str]] = []
+    for raw_row in reader:
+        if not any(str(cell).strip() for cell in raw_row):
+            continue
+        item: dict[str, str] = {}
+        for index, header in enumerate(clean_names):
+            value = raw_row[index] if index < len(raw_row) else ""
+            item[header] = str(value).strip() if value is not None else ""
+        rows.append(item)
+    return delim, clean_names, rows
+
+
+def parse_amount(raw: str, decimal: DecimalSep) -> float:
+    text = _CURRENCY_RE.sub("", (raw or "").strip())
+    if not text or text in {"-", "+", "."}:
+        raise ValueError("Montant vide")
+    negative = False
+    if text.startswith("(") and text.endswith(")"):
+        negative = True
+        text = text[1:-1]
+    if text.endswith("-"):
+        negative = True
+        text = text[:-1]
+    if text.startswith("+"):
+        text = text[1:]
+    elif text.startswith("-"):
+        negative = True
+        text = text[1:]
+    text = text.strip()
+    if decimal == ",":
+        text = text.replace(".", "").replace(",", ".")
+    else:
+        text = text.replace(",", "")
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise ValueError(f"Montant invalide: {raw}") from exc
+    return -value if negative else value
+
+
+def parse_date(raw: str, date_format: DateFormat) -> str:
+    text = (raw or "").strip()
+    if not text:
+        raise ValueError("Date vide")
+    if date_format == "YYYY-MM-DD":
+        try:
+            return date_type.fromisoformat(text).isoformat()
+        except ValueError as exc:
+            raise ValueError(f"Date invalide: {raw}") from exc
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            continue
+    raise ValueError(f"Date invalide: {raw}")
+
+
+def _cell(row: dict[str, str], column: str | None) -> str:
+    if not column:
+        return ""
+    return (row.get(column) or "").strip()
+
+
+def _normalize_type(raw: str) -> str | None:
+    key = raw.strip().lower()
+    return _TYPE_ALIASES.get(key)
+
+
+def normalize_row(
+    row: dict[str, str], mapping: ColumnMapping, options: ParseOptions
+) -> dict[str, Any]:
+    """Return a normalized transaction dict or raise ValueError."""
+    if not mapping.date or not mapping.description:
+        raise ValueError("Mapping date/description obligatoire")
+    has_amount = bool(mapping.amount)
+    has_split = bool(mapping.debit or mapping.credit)
+    if has_amount == has_split:
+        raise ValueError("Indiquez soit amount, soit débit/crédit")
+    if mapping.debit and mapping.credit and mapping.debit == mapping.credit:
+        raise ValueError("Colonnes débit et crédit identiques")
+
+    date_value = parse_date(_cell(row, mapping.date), options.date_format)
+    description = _cell(row, mapping.description)[:200]
+    category_name = _cell(row, mapping.category) if mapping.category else ""
+
+    tx_type: str | None = None
+    amount_abs: float
+
+    if mapping.amount:
+        signed = parse_amount(_cell(row, mapping.amount), options.decimal)
+        if mapping.type:
+            raw_type = _cell(row, mapping.type)
+            if raw_type:
+                tx_type = _normalize_type(raw_type)
+                if tx_type is None:
+                    raise ValueError(f"Type invalide: {raw_type}")
+                amount_abs = abs(signed)
+            else:
+                if signed < 0:
+                    tx_type = "expense"
+                    amount_abs = -signed
+                elif signed > 0:
+                    tx_type = "income"
+                    amount_abs = signed
+                else:
+                    raise ValueError("Montant nul")
+        else:
+            if signed < 0:
+                tx_type = "expense"
+                amount_abs = -signed
+            elif signed > 0:
+                tx_type = "income"
+                amount_abs = signed
+            else:
+                raise ValueError("Montant nul")
+    else:
+        debit_raw = _cell(row, mapping.debit) if mapping.debit else ""
+        credit_raw = _cell(row, mapping.credit) if mapping.credit else ""
+        if debit_raw and credit_raw:
+            raise ValueError("Débit et crédit tous deux renseignés")
+        if debit_raw:
+            tx_type = "expense"
+            amount_abs = abs(parse_amount(debit_raw, options.decimal))
+        elif credit_raw:
+            tx_type = "income"
+            amount_abs = abs(parse_amount(credit_raw, options.decimal))
+        else:
+            raise ValueError("Ni débit ni crédit")
+
+    if amount_abs <= 0:
+        raise ValueError("Montant doit être positif")
+    assert tx_type is not None
+
+    return {
+        "date": date_value,
+        "type": tx_type,
+        "amount": round(amount_abs, 2),
+        "description": description,
+        "category": category_name or None,
+        "signed_amount": round(-amount_abs if tx_type == "expense" else amount_abs, 2),
+    }
+
+
+def suggest_native_mapping(headers: list[str]) -> ColumnMapping | None:
+    lowered = {header.lower(): header for header in headers}
+    if all(name in lowered for name in ("date", "type", "amount", "description")):
+        return ColumnMapping(
+            date=lowered["date"],
+            description=lowered["description"],
+            amount=lowered["amount"],
+            category=lowered.get("category"),
+            type=lowered["type"],
+        )
+    return None
+
+
+def build_native_csv(rows: list[dict[str, Any]]) -> str:
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=list(NATIVE_HEADERS), lineterminator="\n")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(
+            {
+                "date": row["date"],
+                "type": row["type"],
+                "amount": f"{float(row['amount']):.2f}",
+                "description": row.get("description") or "",
+                "category": row.get("category") or "",
+            }
+        )
+    return buffer.getvalue()

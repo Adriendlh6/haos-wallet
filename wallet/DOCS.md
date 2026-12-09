@@ -62,13 +62,22 @@ Menu *Paramètres* › *Paiements planifiés*. Sur l’accueil, la section **À 
 - Supprimer une catégorie retire la catégorie des transactions concernées. Ses sous-catégories deviennent des catégories principales.
 - Les catégories par défaut sont créées au premier démarrage. Les catégories saisies en texte libre dans les versions 1.0.x sont converties automatiquement.
 
-## Import / Export JSON
+## Import / Export
 
 Menu *Paramètres* › *Import / Export*.
 
+### JSON (espace complet)
+
 - **Exporter JSON** télécharge une sauvegarde complète de l’espace courant (comptes, transactions, budgets, planifiés, modèles, objectifs/dettes, etc.).
 - **Importer JSON** remplace entièrement l’espace courant avec le fichier fourni (confirmation demandée).
-- En mode multi-utilisateur, l’import/export s’applique à l’espace de l’utilisateur connecté via ingress.
+
+### CSV (opérations)
+
+- **Exporter CSV** : format natif `date,type,amount,description,category` (virements exclus).
+- **Importer CSV** : relevé banque ou fichier natif. Choisissez le compte cible, le séparateur / décimale / format de date, puis associez les colonnes (`date`, `libellé`, montant signé **ou** débit/crédit). L’aperçu signale les lignes OK, les doublons (même compte + date + montant + libellé) et les erreurs. Seules les lignes OK sont importées. Catégorie optionnelle : match exact sur le nom, sinon vide.
+- Pas de sync bancaire ni d’OFX dans cette version.
+
+En mode multi-utilisateur, l’import/export s’applique à l’espace de l’utilisateur connecté via ingress.
 
 ## Données
 

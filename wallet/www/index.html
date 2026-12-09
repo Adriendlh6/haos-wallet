@@ -1804,7 +1804,7 @@
         <section class="settings-section">
           <h3>Import / Export</h3>
           <p class="hint">
-            Sauvegardez ou restaurez tout votre espace courant au format JSON.
+            Sauvegarde JSON complète de l’espace, ou relevé CSV (opérations).
           </p>
           <div class="dialog-actions">
             <button class="btn ghost" id="btn-backup-export" type="button">
@@ -1814,10 +1814,24 @@
               Importer JSON
             </button>
           </div>
+          <div class="dialog-actions">
+            <button class="btn ghost" id="btn-csv-export" type="button">
+              Exporter CSV
+            </button>
+            <button class="btn ghost" id="btn-csv-import" type="button">
+              Importer CSV
+            </button>
+          </div>
           <input
             id="backup-import-file"
             type="file"
             accept="application/json,.json"
+            hidden
+          />
+          <input
+            id="csv-import-file"
+            type="file"
+            accept=".csv,text/csv"
             hidden
           />
         </section>
@@ -1850,6 +1864,118 @@
         <div class="dialog-actions">
           <button class="btn ghost" type="button" data-close="settings-dialog">
             Fermer
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="csv-import-dialog" class="dialog">
+      <div class="dialog-panel settings">
+        <h2>Importer un CSV</h2>
+        <p class="hint">
+          Choisissez le compte cible, associez les colonnes du fichier, puis
+          prévisualisez avant d’importer (doublons ignorés).
+        </p>
+        <label>
+          Compte
+          <select id="csv-import-account" required></select>
+        </label>
+        <div class="csv-import-options">
+          <label>
+            Séparateur
+            <select id="csv-import-delimiter">
+              <option value="">Auto</option>
+              <option value=";">;</option>
+              <option value=",">,</option>
+            </select>
+          </label>
+          <label>
+            Décimale
+            <select id="csv-import-decimal">
+              <option value=",">Virgule (1,23)</option>
+              <option value=".">Point (1.23)</option>
+            </select>
+          </label>
+          <label>
+            Format date
+            <select id="csv-import-date-format">
+              <option value="DD/MM/YYYY">JJ/MM/AAAA</option>
+              <option value="YYYY-MM-DD">AAAA-MM-JJ</option>
+            </select>
+          </label>
+        </div>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" id="btn-csv-pick-file">
+            Choisir un fichier
+          </button>
+          <span class="muted" id="csv-import-file-name">Aucun fichier</span>
+        </div>
+        <div class="csv-import-mapping" id="csv-import-mapping" hidden>
+          <label>
+            Date
+            <select id="csv-map-date"></select>
+          </label>
+          <label>
+            Libellé
+            <select id="csv-map-description"></select>
+          </label>
+          <label>
+            Mode montant
+            <select id="csv-map-amount-mode">
+              <option value="amount">Colonne montant (signé)</option>
+              <option value="split">Débit / Crédit</option>
+            </select>
+          </label>
+          <label id="csv-map-amount-wrap">
+            Montant
+            <select id="csv-map-amount"></select>
+          </label>
+          <label id="csv-map-debit-wrap" hidden>
+            Débit
+            <select id="csv-map-debit"></select>
+          </label>
+          <label id="csv-map-credit-wrap" hidden>
+            Crédit
+            <select id="csv-map-credit"></select>
+          </label>
+          <label>
+            Type (optionnel)
+            <select id="csv-map-type">
+              <option value="">—</option>
+            </select>
+          </label>
+          <label>
+            Catégorie (optionnel)
+            <select id="csv-map-category">
+              <option value="">—</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint" id="csv-import-summary" hidden></p>
+        <div class="csv-preview-wrap" id="csv-preview-wrap" hidden>
+          <table class="csv-preview-table" id="csv-preview-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Statut</th>
+                <th>Date</th>
+                <th>Type</th>
+                <th>Montant</th>
+                <th>Libellé</th>
+              </tr>
+            </thead>
+            <tbody id="csv-preview-body"></tbody>
+          </table>
+        </div>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="csv-import-dialog">
+            Annuler
+          </button>
+          <button class="btn ghost" type="button" id="btn-csv-preview" disabled>
+            Aperçu
+          </button>
+          <button class="btn primary" type="button" id="btn-csv-commit" disabled>
+            Importer
           </button>
         </div>
       </div>
