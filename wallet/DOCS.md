@@ -74,7 +74,7 @@ Menu *Paramètres* › *Import / Export*.
 ### CSV (opérations)
 
 - **Exporter CSV** : format natif `date,type,amount,description,category` (virements exclus).
-- **Importer CSV** : relevé banque ou fichier natif. Choisissez le compte cible, le séparateur / décimale / format de date, puis associez les colonnes (`date`, `libellé`, montant signé **ou** débit/crédit). L’aperçu signale les lignes OK, les doublons (même compte + date + montant + libellé) et les erreurs. Seules les lignes OK sont importées. Catégorie optionnelle : match exact sur le nom, sinon vide.
+- **Importer CSV** : relevé banque ou fichier natif. Choisissez le compte cible, le séparateur / décimale / format de date, puis associez les colonnes (`date`, `libellé`, montant signé **ou** débit/crédit). L’aperçu signale les lignes OK, les doublons **dans le fichier** ou **déjà en base** (même date + montant + libellé), et les erreurs. Cochez les lignes à importer (les doublons sont décochés par défaut ; vous pouvez les forcer). Catégorie optionnelle : match exact sur le nom, sinon vide.
 - Pas de sync bancaire ni d’OFX dans cette version.
 
 En mode multi-utilisateur, l’import/export s’applique à l’espace de l’utilisateur connecté via ingress.

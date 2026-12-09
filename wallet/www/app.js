@@ -4264,8 +4264,80 @@
   const csvImport = {
     content: "",
     headers: [],
-    previewOk: 0,
+    previewRows: [],
   };
+
+  function isCsvImportableStatus(status) {
+    return (
+      status === "ok" ||
+      status === "duplicate_in_file" ||
+      status === "duplicate_in_db" ||
+      status === "duplicate"
+    );
+  }
+
+  function isCsvDuplicateStatus(status) {
+    return (
+      status === "duplicate_in_file" ||
+      status === "duplicate_in_db" ||
+      status === "duplicate"
+    );
+  }
+
+  function selectedCsvIndexes() {
+    return Array.from(
+      document.querySelectorAll("#csv-preview-body input.csv-row-check:checked")
+    ).map((input) => Number(input.value));
+  }
+
+  function updateCsvCommitState() {
+    const selected = selectedCsvIndexes().length;
+    const dupTotal = csvImport.previewRows.filter((row) =>
+      isCsvDuplicateStatus(row.status)
+    ).length;
+    const dupSelected = Array.from(
+      document.querySelectorAll(
+        "#csv-preview-body input.csv-row-check[data-dup='1']:checked"
+      )
+    ).length;
+    const okCount = csvImport.previewRows.filter((row) => row.status === "ok").length;
+    const errorCount = csvImport.previewRows.filter(
+      (row) => row.status === "error"
+    ).length;
+    $("csv-import-summary").hidden = false;
+    $("csv-import-summary").textContent =
+      `${okCount} OK · ${dupTotal} doublon${dupTotal > 1 ? "s" : ""} (${dupSelected} sélectionné${dupSelected > 1 ? "s" : ""}) · ${errorCount} erreur${errorCount > 1 ? "s" : ""} · ${selected} à importer`;
+    $("btn-csv-commit").disabled = selected === 0;
+    $("btn-csv-commit").textContent =
+      selected > 0
+        ? `Importer ${selected} ligne${selected > 1 ? "s" : ""}`
+        : "Importer";
+    $("csv-dup-actions").hidden = dupTotal === 0;
+  }
+
+  async function readCsvText(file) {
+    const buffer = await file.arrayBuffer();
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    } catch {
+      try {
+        return new TextDecoder("windows-1252").decode(buffer);
+      } catch {
+        return new TextDecoder("iso-8859-1").decode(buffer);
+      }
+    }
+  }
+
+  function setCsvBusy(busy, label) {
+    $("btn-csv-pick-file").disabled = busy;
+    $("btn-csv-preview").disabled = busy || !csvImport.content;
+    const selected = selectedCsvIndexes().length;
+    $("btn-csv-commit").disabled = busy || selected === 0;
+    if (busy) {
+      $("csv-import-summary").hidden = false;
+      $("csv-import-summary").textContent = label || "Chargement…";
+    }
+  }
 
   function fillCsvColumnSelect(select, headers, includeBlank) {
     const previous = select.value;
@@ -4330,8 +4402,8 @@
     return mapping;
   }
 
-  function buildCsvPayload() {
-    return {
+  function buildCsvPayload(includeIndexes) {
+    const payload = {
       content: csvImport.content,
       account_id: Number($("csv-import-account").value),
       mapping: buildCsvMapping(),
@@ -4341,39 +4413,49 @@
         date_format: $("csv-import-date-format").value,
       },
     };
+    if (includeIndexes) {
+      payload.import_indexes = selectedCsvIndexes();
+    }
+    return payload;
+  }
+
+  function csvStatusLabel(row) {
+    if (row.status === "ok") return "OK";
+    if (row.status === "duplicate_in_file") return "Doublon fichier";
+    if (row.status === "duplicate_in_db") return "Déjà en base";
+    if (row.status === "duplicate") return "Doublon";
+    return row.message || "Erreur";
   }
 
   function renderCsvPreview(preview) {
     const body = $("csv-preview-body");
     body.innerHTML = "";
+    csvImport.previewRows = preview.rows || [];
     preview.rows.forEach((row) => {
       const tr = document.createElement("tr");
-      const statusLabel =
-        row.status === "ok"
-          ? "OK"
-          : row.status === "duplicate"
-            ? "Doublon"
-            : row.message || "Erreur";
+      const importable = isCsvImportableStatus(row.status);
+      const checked = row.status === "ok";
+      const dup = isCsvDuplicateStatus(row.status);
+      const statusClass = isCsvDuplicateStatus(row.status)
+        ? "status-duplicate"
+        : `status-${row.status}`;
       tr.innerHTML = `
+        <td>${
+          importable
+            ? `<input type="checkbox" class="csv-row-check" value="${row.index}" data-dup="${dup ? "1" : "0"}" ${checked ? "checked" : ""}>`
+            : ""
+        }</td>
         <td>${row.index}</td>
-        <td class="status-${row.status}">${statusLabel}</td>
+        <td class="${statusClass}">${escapeHtml(csvStatusLabel(row))}</td>
         <td>${row.date || "—"}</td>
         <td>${row.type || "—"}</td>
         <td>${row.amount != null ? row.amount : "—"}</td>
-        <td>${row.description || "—"}</td>
+        <td>${escapeHtml(row.description || "—")}</td>
       `;
       body.appendChild(tr);
     });
-    csvImport.previewOk = preview.summary.ok;
-    $("csv-import-summary").hidden = false;
-    $("csv-import-summary").textContent =
-      `${preview.summary.ok} à importer · ${preview.summary.duplicate} doublons · ${preview.summary.error} erreurs`;
     $("csv-preview-wrap").hidden = false;
-    $("btn-csv-commit").disabled = preview.summary.ok === 0;
-    $("btn-csv-commit").textContent =
-      preview.summary.ok > 0
-        ? `Importer ${preview.summary.ok} ligne${preview.summary.ok > 1 ? "s" : ""}`
-        : "Importer";
+    updateCsvCommitState();
   }
 
   async function openCsvImportDialog() {
@@ -4394,10 +4476,11 @@
       .join("");
     csvImport.content = "";
     csvImport.headers = [];
-    csvImport.previewOk = 0;
+    csvImport.previewRows = [];
     $("csv-import-file-name").textContent = "Aucun fichier";
     $("csv-import-mapping").hidden = true;
     $("csv-import-summary").hidden = true;
+    $("csv-dup-actions").hidden = true;
     $("csv-preview-wrap").hidden = true;
     $("csv-preview-body").innerHTML = "";
     $("btn-csv-preview").disabled = true;
@@ -4464,8 +4547,10 @@
   $("csv-import-file").addEventListener("change", async (event) => {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
+    setCsvBusy(true, "Analyse du fichier…");
     try {
-      csvImport.content = await file.text();
+      csvImport.content = await readCsvText(file);
+      csvImport.previewRows = [];
       $("csv-import-file-name").textContent = file.name;
       const inspected = await api("api/transactions/import/csv/inspect", {
         method: "POST",
@@ -4476,7 +4561,11 @@
       });
       csvImport.headers = inspected.headers;
       if (inspected.delimiter) {
-        $("csv-import-delimiter").value = inspected.delimiter;
+        const delimSelect = $("csv-import-delimiter");
+        const exists = Array.from(delimSelect.options).some(
+          (option) => option.value === inspected.delimiter
+        );
+        if (exists) delimSelect.value = inspected.delimiter;
       }
       const headers = inspected.headers;
       fillCsvColumnSelect($("csv-map-date"), headers, false);
@@ -4532,11 +4621,27 @@
       }
       syncCsvAmountMode();
       $("csv-import-mapping").hidden = false;
-      $("btn-csv-preview").disabled = false;
-      $("csv-import-summary").hidden = true;
+      $("csv-import-summary").hidden = false;
+      $("csv-import-summary").textContent =
+        `${inspected.row_count} ligne${inspected.row_count > 1 ? "s" : ""} détectée${inspected.row_count > 1 ? "s" : ""} — vérifiez le mapping puis Aperçu`;
       $("csv-preview-wrap").hidden = true;
+      $("csv-dup-actions").hidden = true;
       $("btn-csv-commit").disabled = true;
+      $("btn-csv-preview").disabled = false;
+      $("btn-csv-pick-file").disabled = false;
     } catch (error) {
+      csvImport.content = "";
+      csvImport.previewRows = [];
+      $("csv-import-mapping").hidden = true;
+      $("csv-dup-actions").hidden = true;
+      $("btn-csv-preview").disabled = true;
+      $("btn-csv-commit").disabled = true;
+      $("btn-csv-pick-file").disabled = false;
+      $("csv-import-summary").hidden = false;
+      $("csv-import-summary").textContent =
+        error && error.message
+          ? error.message
+          : "Impossible de lire ce fichier CSV";
       reportError(error);
     }
   });
@@ -4545,30 +4650,65 @@
     $("csv-import-file").click();
   });
 
+  $("csv-preview-body").addEventListener("change", (event) => {
+    if (event.target && event.target.classList.contains("csv-row-check")) {
+      updateCsvCommitState();
+    }
+  });
+
+  $("btn-csv-dup-check").addEventListener("click", () => {
+    document
+      .querySelectorAll("#csv-preview-body input.csv-row-check[data-dup='1']")
+      .forEach((input) => {
+        input.checked = true;
+      });
+    updateCsvCommitState();
+  });
+
+  $("btn-csv-dup-uncheck").addEventListener("click", () => {
+    document
+      .querySelectorAll("#csv-preview-body input.csv-row-check[data-dup='1']")
+      .forEach((input) => {
+        input.checked = false;
+      });
+    updateCsvCommitState();
+  });
+
   $("btn-csv-preview").addEventListener("click", async () => {
     if (!csvImport.content || !$("csv-import-account").value) return;
+    setCsvBusy(true, "Prévisualisation…");
     try {
       const preview = await api("api/transactions/import/csv/preview", {
         method: "POST",
-        body: JSON.stringify(buildCsvPayload()),
+        body: JSON.stringify(buildCsvPayload(false)),
       });
       renderCsvPreview(preview);
+      $("btn-csv-pick-file").disabled = false;
+      $("btn-csv-preview").disabled = false;
     } catch (error) {
+      setCsvBusy(false);
       reportError(error);
     }
   });
 
   $("btn-csv-commit").addEventListener("click", async () => {
     if (!csvImport.content || !$("csv-import-account").value) return;
+    const indexes = selectedCsvIndexes();
+    if (!indexes.length) {
+      showToast("Sélectionnez au moins une ligne");
+      return;
+    }
+    setCsvBusy(true, "Import en cours…");
     try {
       const result = await api("api/transactions/import/csv", {
         method: "POST",
-        body: JSON.stringify(buildCsvPayload()),
+        body: JSON.stringify(buildCsvPayload(true)),
       });
       showToast(`${result.imported} opération${result.imported > 1 ? "s" : ""} importée${result.imported > 1 ? "s" : ""}`);
       $("csv-import-dialog").close();
       await refreshAll();
     } catch (error) {
+      setCsvBusy(false);
       reportError(error);
     }
   });

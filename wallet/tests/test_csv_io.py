@@ -69,3 +69,11 @@ def test_read_csv_and_native_roundtrip_helpers():
     )
     assert "date,type,amount,description,category" in built
     assert "Pain" in built
+
+
+def test_read_csv_skips_preamble_blank_lines():
+    text = "\n\nDate;Libellé;Montant\n01/02/2024;Pain;10,00\n"
+    delim, headers, rows = csv_io.read_csv_rows(text)
+    assert delim == ";"
+    assert headers[0] == "Date"
+    assert len(rows) == 1

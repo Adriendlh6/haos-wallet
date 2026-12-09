@@ -1887,6 +1887,7 @@
               <option value="">Auto</option>
               <option value=";">;</option>
               <option value=",">,</option>
+              <option value="&#9;">Tab</option>
             </select>
           </label>
           <label>
@@ -1952,10 +1953,19 @@
           </label>
         </div>
         <p class="hint" id="csv-import-summary" hidden></p>
+        <div class="dialog-actions" id="csv-dup-actions" hidden>
+          <button class="btn ghost" type="button" id="btn-csv-dup-check">
+            Cocher les doublons
+          </button>
+          <button class="btn ghost" type="button" id="btn-csv-dup-uncheck">
+            Décocher les doublons
+          </button>
+        </div>
         <div class="csv-preview-wrap" id="csv-preview-wrap" hidden>
           <table class="csv-preview-table" id="csv-preview-table">
             <thead>
               <tr>
+                <th>Importer</th>
                 <th>#</th>
                 <th>Statut</th>
                 <th>Date</th>

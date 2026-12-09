@@ -347,7 +347,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.15.0")
+app = FastAPI(title="HA Finances", version="1.15.1")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -2167,6 +2167,7 @@ class CsvImportPreviewIn(BaseModel):
     account_id: int
     mapping: CsvImportMappingIn
     options: CsvImportOptionsIn = Field(default_factory=CsvImportOptionsIn)
+    import_indexes: list[int] | None = None
 
 
 def _csv_mapping(payload: CsvImportMappingIn) -> csv_io.ColumnMapping:
@@ -2207,24 +2208,49 @@ async def _category_id_by_name(
     return int(row["id"]) if row else None
 
 
-async def _existing_tx_keys(conn: Any, account_id: int) -> set[tuple[str, float, str]]:
+async def _existing_tx_map(
+    conn: Any, account_id: int
+) -> dict[tuple[str, float, str], int]:
     cursor = await conn.execute(
         """
-        SELECT date, amount, description FROM transactions
+        SELECT id, date, amount, description FROM transactions
         WHERE account_id = ? AND transfer_id IS NULL
+        ORDER BY id
         """,
         (account_id,),
     )
-    keys: set[tuple[str, float, str]] = set()
+    keys: dict[tuple[str, float, str], int] = {}
     for row in await cursor.fetchall():
-        keys.add(
-            (
-                str(row["date"]),
-                round(float(row["amount"]), 2),
-                str(row["description"] or ""),
-            )
+        key = (
+            str(row["date"]),
+            round(float(row["amount"]), 2),
+            str(row["description"] or ""),
         )
+        # Keep the first matching id for display.
+        keys.setdefault(key, int(row["id"]))
     return keys
+
+
+def _csv_row_base(
+    index: int,
+    status: str,
+    message: str,
+    normalized: dict[str, Any] | None = None,
+    category_id: int | None = None,
+    existing_id: int | None = None,
+) -> dict[str, Any]:
+    return {
+        "index": index,
+        "status": status,
+        "message": message,
+        "date": None if normalized is None else normalized["date"],
+        "type": None if normalized is None else normalized["type"],
+        "amount": None if normalized is None else normalized["amount"],
+        "description": None if normalized is None else normalized["description"],
+        "category": None if normalized is None else normalized["category"],
+        "category_id": category_id,
+        "existing_id": existing_id,
+    }
 
 
 async def _preview_csv_rows(
@@ -2254,28 +2280,22 @@ async def _preview_csv_rows(
                 status_code=400, detail=f"Colonne introuvable: {field_name}"
             )
 
-    existing = await _existing_tx_keys(conn, payload.account_id)
+    existing = await _existing_tx_map(conn, payload.account_id)
     seen_batch: set[tuple[str, float, str]] = set()
     rows_out: list[dict[str, Any]] = []
-    summary = {"ok": 0, "duplicate": 0, "error": 0}
+    summary = {
+        "ok": 0,
+        "duplicate": 0,
+        "duplicate_in_file": 0,
+        "duplicate_in_db": 0,
+        "error": 0,
+    }
 
     for index, raw in enumerate(raw_rows, start=1):
         try:
             normalized = csv_io.normalize_row(raw, mapping, options)
         except ValueError as exc:
-            rows_out.append(
-                {
-                    "index": index,
-                    "status": "error",
-                    "message": str(exc),
-                    "date": None,
-                    "type": None,
-                    "amount": None,
-                    "description": None,
-                    "category": None,
-                    "category_id": None,
-                }
-            )
+            rows_out.append(_csv_row_base(index, "error", str(exc)))
             summary["error"] += 1
             continue
 
@@ -2284,21 +2304,30 @@ async def _preview_csv_rows(
             normalized["signed_amount"],
             normalized["description"],
         )
-        if key in existing or key in seen_batch:
+        if key in seen_batch:
             rows_out.append(
-                {
-                    "index": index,
-                    "status": "duplicate",
-                    "message": "Doublon",
-                    "date": normalized["date"],
-                    "type": normalized["type"],
-                    "amount": normalized["amount"],
-                    "description": normalized["description"],
-                    "category": normalized["category"],
-                    "category_id": None,
-                }
+                _csv_row_base(
+                    index,
+                    "duplicate_in_file",
+                    "Doublon dans le fichier",
+                    normalized,
+                )
             )
             summary["duplicate"] += 1
+            summary["duplicate_in_file"] += 1
+            continue
+        if key in existing:
+            rows_out.append(
+                _csv_row_base(
+                    index,
+                    "duplicate_in_db",
+                    "Déjà présent sur le compte",
+                    normalized,
+                    existing_id=existing[key],
+                )
+            )
+            summary["duplicate"] += 1
+            summary["duplicate_in_db"] += 1
             continue
 
         category_id = await _category_id_by_name(
@@ -2306,17 +2335,7 @@ async def _preview_csv_rows(
         )
         seen_batch.add(key)
         rows_out.append(
-            {
-                "index": index,
-                "status": "ok",
-                "message": "",
-                "date": normalized["date"],
-                "type": normalized["type"],
-                "amount": normalized["amount"],
-                "description": normalized["description"],
-                "category": normalized["category"],
-                "category_id": category_id,
-            }
+            _csv_row_base(index, "ok", "", normalized, category_id=category_id)
         )
         summary["ok"] += 1
 
@@ -2365,22 +2384,54 @@ async def csv_import_preview(payload: CsvImportPreviewIn) -> dict[str, Any]:
 
 @app.post("/api/transactions/import/csv")
 async def csv_import_commit(payload: CsvImportPreviewIn) -> dict[str, Any]:
+    if payload.import_indexes is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Sélectionnez les lignes à importer (import_indexes)",
+        )
+    selected = set(payload.import_indexes)
+    if not selected:
+        raise HTTPException(status_code=400, detail="Aucune ligne sélectionnée")
+
     async with db.get_connection() as conn:
         preview = await _preview_csv_rows(conn, payload)
         account = await get_account_row(
             conn, payload.account_id, "Compte associé introuvable"
         )
         ensure_account_open(account, set())
+        by_index = {row["index"]: row for row in preview["rows"]}
         imported = 0
-        for row in preview["rows"]:
-            if row["status"] != "ok":
+        skipped = 0
+        for index in sorted(selected):
+            row = by_index.get(index)
+            if row is None:
+                raise HTTPException(
+                    status_code=400, detail=f"Ligne inconnue: {index}"
+                )
+            if row["status"] == "error":
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Ligne {index} invalide: {row['message']}",
+                )
+            if row["status"] not in {
+                "ok",
+                "duplicate_in_file",
+                "duplicate_in_db",
+            }:
+                skipped += 1
                 continue
+            # Force-import may re-resolve category for duplicate rows.
+            category_id = row["category_id"]
+            if category_id is None and row.get("category"):
+                category_id = await _category_id_by_name(
+                    conn, row["category"], row["type"]
+                )
             tx_payload = TransactionIn(
                 type=row["type"],
                 account_id=payload.account_id,
                 amount=row["amount"],
                 description=row["description"] or "",
-                category_id=row["category_id"],
+                category_id=category_id,
                 date=row["date"],
             )
             label_ids = await validate_transaction_payload(conn, tx_payload)
@@ -2389,6 +2440,7 @@ async def csv_import_commit(payload: CsvImportPreviewIn) -> dict[str, Any]:
         await conn.commit()
     return {
         "imported": imported,
+        "skipped": skipped,
         "summary": preview["summary"],
         "rows": preview["rows"],
     }

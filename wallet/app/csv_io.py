@@ -48,36 +48,26 @@ class ParseOptions:
 
 
 def detect_delimiter(text: str) -> str:
-    """Pick `;` or `,` from the first non-empty line."""
+    """Pick `;`, `,` or tab from the first meaningful line."""
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
         semis = stripped.count(";")
         commas = stripped.count(",")
-        if semis >= commas and semis > 0:
+        tabs = stripped.count("\t")
+        best = max(semis, commas, tabs)
+        if best == 0:
+            continue
+        if tabs == best:
+            return "\t"
+        if semis == best:
             return ";"
-        if commas > 0:
-            return ","
-        break
-    return ","
+        return ","
+    return ";"
 
 
-def read_csv_rows(
-    text: str, delimiter: str | None = None
-) -> tuple[str, list[str], list[dict[str, str]]]:
-    """Parse CSV text into headers and row dicts (all values as strings)."""
-    if text.startswith("\ufeff"):
-        text = text[1:]
-    delim = delimiter or detect_delimiter(text)
-    reader = csv.reader(io.StringIO(text), delimiter=delim)
-    try:
-        raw_headers = next(reader)
-    except StopIteration as exc:
-        raise ValueError("CSV vide") from exc
-    if not raw_headers or not any(str(cell).strip() for cell in raw_headers):
-        raise ValueError("CSV sans en-têtes")
-
+def _clean_header_names(raw_headers: list[str]) -> list[str]:
     clean_names: list[str] = []
     seen: dict[str, int] = {}
     for raw in raw_headers:
@@ -87,15 +77,80 @@ def read_csv_rows(
         count = seen.get(name, 0)
         seen[name] = count + 1
         clean_names.append(name if count == 0 else f"{name}_{count + 1}")
+    return clean_names
 
+
+def _is_header_candidate(cells: list[str]) -> bool:
+    nonempty = [str(cell).strip() for cell in cells if str(cell).strip()]
+    if len(nonempty) < 2:
+        return False
+    # Prefer a row that looks like labels, not a pure data row of amounts/dates only.
+    joined = " ".join(nonempty).lower()
+    keywords = (
+        "date",
+        "libelle",
+        "libellé",
+        "montant",
+        "debit",
+        "débit",
+        "credit",
+        "crédit",
+        "description",
+        "amount",
+        "type",
+        "category",
+        "catégorie",
+    )
+    if any(key in joined for key in keywords):
+        return True
+    # Fallback: several textual cells
+    alpha = sum(1 for cell in nonempty if re.search(r"[A-Za-zÀ-ÿ]", cell))
+    return alpha >= 2
+
+
+def read_csv_rows(
+    text: str, delimiter: str | None = None
+) -> tuple[str, list[str], list[dict[str, str]]]:
+    """Parse CSV text into headers and row dicts (all values as strings)."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    # Strip UTF-16 null bytes sometimes present in bank exports
+    if "\x00" in text[:64]:
+        text = text.replace("\x00", "")
+    delim = delimiter or detect_delimiter(text)
+    all_rows = [
+        [str(cell) if cell is not None else "" for cell in row]
+        for row in csv.reader(io.StringIO(text), delimiter=delim)
+    ]
+    nonempty_indexes = [
+        index
+        for index, row in enumerate(all_rows)
+        if any(cell.strip() for cell in row)
+    ]
+    if not nonempty_indexes:
+        raise ValueError(
+            "CSV vide ou illisible (vérifiez l’encodage UTF-8 / Windows-1252)"
+        )
+
+    header_index = nonempty_indexes[0]
+    for index in nonempty_indexes[:30]:
+        if _is_header_candidate(all_rows[index]):
+            header_index = index
+            break
+
+    raw_headers = all_rows[header_index]
+    if not any(cell.strip() for cell in raw_headers):
+        raise ValueError("CSV sans en-têtes")
+
+    clean_names = _clean_header_names(raw_headers)
     rows: list[dict[str, str]] = []
-    for raw_row in reader:
-        if not any(str(cell).strip() for cell in raw_row):
+    for raw_row in all_rows[header_index + 1 :]:
+        if not any(cell.strip() for cell in raw_row):
             continue
         item: dict[str, str] = {}
-        for index, header in enumerate(clean_names):
-            value = raw_row[index] if index < len(raw_row) else ""
-            item[header] = str(value).strip() if value is not None else ""
+        for col_index, header in enumerate(clean_names):
+            value = raw_row[col_index] if col_index < len(raw_row) else ""
+            item[header] = value.strip()
         rows.append(item)
     return delim, clean_names, rows
 

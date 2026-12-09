@@ -1115,8 +1115,15 @@ dialog input[type="color"] {
 }
 
 .csv-preview-table .status-duplicate,
+.csv-preview-table .status-duplicate_in_file,
+.csv-preview-table .status-duplicate_in_db,
 .csv-preview-table .status-error {
   color: var(--muted);
+}
+
+.csv-preview-table input.csv-row-check {
+  width: 1rem;
+  height: 1rem;
 }
 
 .settings-version {
