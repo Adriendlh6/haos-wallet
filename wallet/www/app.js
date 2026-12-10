@@ -5181,22 +5181,8 @@
     ).map((input) => Number(input.value));
   }
 
-  function selectedCsvTransfersMissingPeer() {
-    return Array.from(
-      document.querySelectorAll(
-        "#csv-preview-body input.csv-row-check:checked"
-      )
-    ).some((input) => {
-      const select = document.querySelector(
-        `#csv-preview-body select.csv-transfer-account[data-index="${input.value}"]`
-      );
-      return select && !select.value;
-    });
-  }
-
   function updateCsvCommitState() {
     const selected = selectedCsvIndexes().length;
-    const missingPeer = selectedCsvTransfersMissingPeer();
     const dupTotal = csvImport.previewRows.filter((row) =>
       isCsvDuplicateStatus(row.status)
     ).length;
@@ -5219,7 +5205,7 @@
         : "";
     $("csv-import-summary").textContent =
       `${okCount} OK${transferBit} · ${dupTotal} doublon${dupTotal > 1 ? "s" : ""} (${dupSelected} sélectionné${dupSelected > 1 ? "s" : ""}) · ${errorCount} erreur${errorCount > 1 ? "s" : ""} · ${selected} à importer`;
-    $("btn-csv-commit").disabled = selected === 0 || missingPeer;
+    $("btn-csv-commit").disabled = selected === 0;
     $("btn-csv-commit").textContent =
       selected > 0
         ? `Importer ${selected} ligne${selected > 1 ? "s" : ""}`
@@ -5362,7 +5348,7 @@
     if (row.transfer_suggested && row.status === "ok") {
       return row.to_account_id
         ? "Virement détecté"
-        : "Virement — compte ?";
+        : "Vir — import en opération";
     }
     if (row.status === "ok") return "OK";
     if (row.status === "duplicate_in_file") return "Doublon fichier";

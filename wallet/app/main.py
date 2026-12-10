@@ -348,7 +348,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.15.7")
+app = FastAPI(title="HA Finances", version="1.15.8")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -2319,7 +2319,8 @@ def _csv_row_base(
     transfer_source_id: int | None = None,
     transfer_dest_id: int | None = None,
 ) -> dict[str, Any]:
-    row_type = None if normalized is None else normalized["type"]
+    cash_type = None if normalized is None else normalized["type"]
+    row_type = cash_type
     if transfer_suggested:
         row_type = "transfer"
     return {
@@ -2328,6 +2329,7 @@ def _csv_row_base(
         "message": message,
         "date": None if normalized is None else normalized["date"],
         "type": row_type,
+        "cash_type": cash_type,
         "amount": None if normalized is None else normalized["amount"],
         "description": None if normalized is None else normalized["description"],
         "category": None if normalized is None else normalized["category"],
@@ -2573,7 +2575,7 @@ async def _preview_csv_rows(
             message = (
                 "Virement détecté"
                 if peer is not None
-                else "Virement détecté — choisissez le compte"
+                else "Vir — import en opération (sans contrepartie)"
             )
             seen_batch.add(key)
             rows_out.append(
@@ -2693,31 +2695,55 @@ async def csv_import_commit(payload: CsvImportPreviewIn) -> dict[str, Any]:
             if row.get("transfer_suggested"):
                 source_id = row.get("transfer_source_id")
                 dest_id = row.get("transfer_dest_id")
-                if not source_id or not dest_id:
+                if source_id and dest_id:
+                    tx_payload = TransactionIn(
+                        type="transfer",
+                        account_id=int(source_id),
+                        to_account_id=int(dest_id),
+                        amount=row["amount"],
+                        description=row["description"] or "",
+                        category_id=None,
+                        date=row["date"],
+                    )
+                elif row.get("cash_type") == "transfer":
                     raise HTTPException(
                         status_code=400,
                         detail=(
                             f"Ligne {index}: choisissez le compte du virement"
                         ),
                     )
-                tx_payload = TransactionIn(
-                    type="transfer",
-                    account_id=int(source_id),
-                    to_account_id=int(dest_id),
-                    amount=row["amount"],
-                    description=row["description"] or "",
-                    category_id=None,
-                    date=row["date"],
-                )
+                else:
+                    # Heuristic Vir without peer → plain expense/income.
+                    fallback_type = row.get("cash_type")
+                    if fallback_type not in {"expense", "income"}:
+                        fallback_type = (
+                            "expense"
+                            if row.get("transfer_role") == "out"
+                            else "income"
+                        )
+                    category_id = row.get("category_id")
+                    if category_id is None and row.get("category"):
+                        category_id = await _category_id_by_name(
+                            conn, row["category"], fallback_type
+                        )
+                    tx_payload = TransactionIn(
+                        type=fallback_type,
+                        account_id=payload.account_id,
+                        amount=row["amount"],
+                        description=row["description"] or "",
+                        category_id=category_id,
+                        date=row["date"],
+                    )
             else:
                 # Force-import may re-resolve category for duplicate rows.
                 category_id = row["category_id"]
+                tx_type = row["type"]
                 if category_id is None and row.get("category"):
                     category_id = await _category_id_by_name(
-                        conn, row["category"], row["type"]
+                        conn, row["category"], tx_type
                     )
                 tx_payload = TransactionIn(
-                    type=row["type"],
+                    type=tx_type,
                     account_id=payload.account_id,
                     amount=row["amount"],
                     description=row["description"] or "",

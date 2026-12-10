@@ -2115,14 +2115,15 @@
           <select id="csv-import-account" required></select>
         </label>
         <label>
-          Compte virement par défaut
+          Compte virement par défaut (optionnel)
           <select id="csv-import-transfer-account">
             <option value="">—</option>
           </select>
         </label>
         <p class="hint">
-          Les libellés contenant « Vir » sont proposés comme virements. Le compte
-          par défaut sert si « vers / depuis » ne matche pas un compte.
+          Les libellés contenant « Vir » sont proposés comme virements. Sans compte
+          contrepartie, la ligne est importée en dépense ou recette. Le défaut sert
+          si « vers / depuis » ne matche pas un compte.
         </p>
         <div class="csv-import-options">
           <label>

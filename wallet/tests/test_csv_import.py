@@ -342,6 +342,7 @@ def test_csv_transfer_rejects_same_account_and_currency(client, accounts):
     )
     assert currency.status_code == 400
 
+    # Heuristic Vir without peer → imported as expense (not blocked).
     missing_peer_commit = client.post(
         "/api/transactions/import/csv",
         json={
@@ -352,4 +353,79 @@ def test_csv_transfer_rejects_same_account_and_currency(client, accounts):
             "import_indexes": [1],
         },
     )
-    assert missing_peer_commit.status_code == 400
+    assert missing_peer_commit.status_code == 200, missing_peer_commit.text
+    assert missing_peer_commit.json()["imported"] == 1
+    listed = client.get(f"/api/transactions?account_id={eur['id']}")
+    assert listed.json()["total"] == 1
+    assert listed.json()["items"][0]["type"] == "expense"
+    assert listed.json()["items"][0]["transfer_id"] is None
+
+
+def test_csv_explicit_transfer_without_peer_rejected(client, accounts):
+    account = accounts("Seul")
+    response = client.post(
+        "/api/transactions/import/csv",
+        json={
+            "content": (
+                "date,type,amount,description\n"
+                "2024-04-01,virement,10.00,Epargne\n"
+            ),
+            "account_id": account["id"],
+            "mapping": {
+                "date": "date",
+                "description": "description",
+                "amount": "amount",
+                "type": "type",
+            },
+            "options": {
+                "delimiter": ",",
+                "decimal": ".",
+                "date_format": "YYYY-MM-DD",
+            },
+            "import_indexes": [1],
+        },
+    )
+    assert response.status_code == 400
+
+
+def test_csv_vir_without_peer_preview_and_commit(client, accounts):
+    account = accounts("Banque")
+    csv_text = "Date;Libellé;Montant\n01/04/2024;VIR SEPA salaire;-10,00\n"
+    mapping = {"date": "Date", "description": "Libellé", "amount": "Montant"}
+    options = {
+        "delimiter": ";",
+        "decimal": ",",
+        "date_format": "DD/MM/YYYY",
+    }
+    preview = client.post(
+        "/api/transactions/import/csv/preview",
+        json={
+            "content": csv_text,
+            "account_id": account["id"],
+            "mapping": mapping,
+            "options": options,
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    row = preview.json()["rows"][0]
+    assert row["status"] == "ok"
+    assert row["transfer_suggested"] is True
+    assert row["to_account_id"] is None
+    assert row["cash_type"] == "expense"
+
+    commit = client.post(
+        "/api/transactions/import/csv",
+        json={
+            "content": csv_text,
+            "account_id": account["id"],
+            "mapping": mapping,
+            "options": options,
+            "import_indexes": [1],
+        },
+    )
+    assert commit.status_code == 200, commit.text
+    assert commit.json()["imported"] == 1
+    listed = client.get(f"/api/transactions?account_id={account['id']}")
+    item = listed.json()["items"][0]
+    assert item["type"] == "expense"
+    assert item["transfer_id"] is None
