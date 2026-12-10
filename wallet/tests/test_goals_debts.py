@@ -61,7 +61,9 @@ def test_goal_crud_and_account_cascade(client):
 
 
 def test_debt_payment_updates_remaining_and_creates_transaction(client):
-    credit = account(client, "Credit conso", initial=0, type="credit")
+    # Ordinary account: credit-card accounts auto-create a linked debt and
+    # change repayment semantics (principal split / settled card debt).
+    courant = account(client, "Compte courant", initial=3000)
     debt = client.post(
         "/api/debts",
         json={
@@ -69,7 +71,7 @@ def test_debt_payment_updates_remaining_and_creates_transaction(client):
             "direction": "i_owe",
             "counterparty": "Banque",
             "original_amount": 1000,
-            "account_id": credit["id"],
+            "account_id": courant["id"],
         },
     ).json()
     assert debt["remaining_amount"] == 1000
@@ -83,7 +85,7 @@ def test_debt_payment_updates_remaining_and_creates_transaction(client):
     assert paid["paid_amount"] == 250
     assert paid["payment"]["transaction_id"] is not None
 
-    txs = client.get("/api/transactions", params={"account_id": credit["id"]}).json()
+    txs = client.get("/api/transactions", params={"account_id": courant["id"]}).json()
     assert txs["total"] == 1
     assert txs["items"][0]["type"] == "expense"
     assert txs["items"][0]["amount"] == -250
