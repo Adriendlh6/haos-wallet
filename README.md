@@ -56,6 +56,12 @@ Accès habituel : panneau latéral / ingress HA. Pour un accès direct optionnel
 
 Les données (comptes / transactions) sont conservées dans le volume de l’add-on (`/data`).
 
+## Documentation
+
+- **Tutoriels** (wiki) : [github.com/Adriendlh6/haos-wallet/wiki](https://github.com/Adriendlh6/haos-wallet/wiki)  
+- Référence détaillée : [`wallet/DOCS.md`](wallet/DOCS.md)  
+- Dans l’app : *Paramètres* › *Communauté* › **Tutoriels (wiki)**
+
 ## Feuille de route
 
 Livré : comptes, transactions, virements, catégories, étiquettes, filtres, tableau de bord, budgets, statistiques, paiements planifiés, modèles, multi-utilisateur optionnel, objectifs et dettes, import/export JSON complet de l’espace courant, import/export CSV des opérations. 

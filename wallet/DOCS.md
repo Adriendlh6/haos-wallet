@@ -121,7 +121,10 @@ Pour l’activer : **Paramètres → Modules complémentaires → HA Finances �
 
 ## Communauté
 
-Bugs, idées et questions : [Issues GitHub](https://github.com/Adriendlh6/haos-wallet/issues). Dans l’application : *Paramètres* › *Communauté*.
+- **Tutoriels** (guides pas à pas) : [Wiki GitHub](https://github.com/Adriendlh6/haos-wallet/wiki) — aussi via *Paramètres* › *Communauté* › *Tutoriels (wiki)*.  
+- Bugs, idées et questions : [Issues GitHub](https://github.com/Adriendlh6/haos-wallet/issues).  
+
+Ce fichier reste la **référence produit** détaillée ; le wiki est pensé pour démarrer et tutorier.
 
 ## Accès
 
