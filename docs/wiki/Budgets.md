@@ -35,3 +35,10 @@
 - Compte coché *Hors analyse* → dépenses exclues des budgets.  
 - Supprimer toutes les catégories d’un budget : il redevient « toutes les dépenses ».  
 - Attendre qu’un paiement **planifié non validé** consomme le budget : seule la transaction réelle compte.
+
+---
+
+**Navigation**
+
+← [Précédent : Paiements planifiés](Paiements-planifies) · [Suivant : Comptes avancés](Comptes-avances) →
+

@@ -39,3 +39,10 @@ Détail objectifs & dettes : *Paramètres* › *Objectifs et dettes*.
 - Mettre une carte en « courant » : pas d’encours / plafond dédiés.  
 - Oublier *Hors analyse* sur une carte si vous ne voulez pas que l’encours tire le patrimoine affiché vers le bas.  
 - Rembourser en « dépense » libre sans passer par *Rembourser* : l’encours / dette peut ne pas suivre correctement.
+
+---
+
+**Navigation**
+
+← [Précédent : Budgets](Budgets) · [Suivant : Sécurité et sauvegarde](Securite-et-sauvegarde) →
+

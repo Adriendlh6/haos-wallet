@@ -50,3 +50,10 @@ Option add-on **multi_user** : 1 utilisateur Home Assistant = 1 espace SQLite is
 - Laisser `reset_lock` activé → le verrouillage disparaît à chaque redémarrage.  
 - Se contenter de l’export CSV : ce n’est **pas** une sauvegarde complète.  
 - Multi-utilisateur + accès par IP:port → mauvais espace / pas d’identité HA.
+
+---
+
+**Navigation**
+
+← [Précédent : Comptes avancés](Comptes-avances) · [Retour à l’accueil](Home)
+

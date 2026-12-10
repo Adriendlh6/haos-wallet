@@ -49,3 +49,10 @@ Sans compte contrepartie reconnu :
 - Changer de banque / de fichier sans vérifier le mapping → mauvais montants ou dates.  
 - Importer deux fois le même relevé sans regarder les doublons.  
 - Attendre un sync bancaire automatique : **pas d’OFX / open banking** dans cette version.
+
+---
+
+**Navigation**
+
+← [Précédent : Premiers pas](Premiers-pas) · [Suivant : Paiements planifiés](Paiements-planifies) →
+

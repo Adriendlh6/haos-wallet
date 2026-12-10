@@ -48,3 +48,10 @@ Astuce : en retapant un libellé déjà utilisé, la **catégorie** et les **ét
 - Un **virement** entre deux comptes n’est ni une dépense ni une recette dans les totaux du mois.  
 - Le solde d’un compte = solde initial + toutes les écritures (virements inclus).  
 - Sans catégorie, les budgets « toutes dépenses » comptent quand même l’opération ; les budgets ciblés non.
+
+---
+
+**Navigation**
+
+← [Précédent : Accueil](Home) · [Suivant : Import CSV](Import-CSV) →
+

@@ -38,3 +38,10 @@ Rien n’est créé automatiquement.
 - Attendre que le loyer apparaisse tout seul dans le compte : il faut **Valider**.  
 - Compter un virement planifié comme une dépense dans le budget du mois (les virements sont exclus des totaux dépense/recette).  
 - Oublier de lier un planifié à une **dette** / carte quand le remboursement doit réduire l’encours (voir [Comptes avancés](Comptes-avances)).
+
+---
+
+**Navigation**
+
+← [Précédent : Import CSV](Import-CSV) · [Suivant : Budgets](Budgets) →
+

@@ -20,3 +20,9 @@ Guides pas à pas pour démarrer et tirer parti de l’add-on Home Assistant **H
 - [Installation (README)](https://github.com/Adriendlh6/haos-wallet#installation-sur-home-assistant-os)  
 - [Documentation détaillée](https://github.com/Adriendlh6/haos-wallet/blob/main/wallet/DOCS.md) (référence produit)  
 - [Signaler un bug ou une idée](https://github.com/Adriendlh6/haos-wallet/issues/new/choose)  
+
+---
+
+**Navigation**
+
+[Suivant : Premiers pas](Premiers-pas) →
