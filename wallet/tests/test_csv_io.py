@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from app import csv_io
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def test_detect_delimiter_semicolon():
@@ -148,3 +152,85 @@ def test_looks_like_transfer_helpers():
     hint, direction = csv_io.extract_peer_hint("VIR SEPA vers Livret A")
     assert hint == "Livret A"
     assert direction == "vers"
+
+
+def test_parse_french_long_dates_and_thin_space_amounts():
+    assert csv_io.parse_date("31 août 2026", "DD/MM/YYYY") == "2026-08-31"
+    assert csv_io.parse_date("4 sept. 2026", "DD/MM/YYYY") == "2026-09-04"
+    assert csv_io.parse_amount("-7,99€", ",") == pytest.approx(-7.99)
+    assert csv_io.parse_amount("1\u202f200,00€", ",") == pytest.approx(1200.0)
+    assert csv_io.parse_amount("144,15€", ",") == pytest.approx(144.15)
+
+
+def test_revolut_fr_preamble_header_and_mapping():
+    text = (FIXTURES / "revolut_fr_sample.csv").read_text(encoding="utf-8-sig")
+    delim, headers, rows = csv_io.read_csv_rows(text)
+    assert delim == ","
+    assert headers[0] == "Date"
+    assert "Description" in headers
+    assert "Argent entrant/sortant" in headers
+    assert len(rows) == 3
+    assert rows[0]["Date"] == "31 août 2026"
+
+    mapping, options = csv_io.suggest_mapping(headers)
+    assert mapping is not None
+    assert options == {"decimal": ",", "date_format": "DD/MM/YYYY"}
+    assert mapping.date == "Date"
+    assert mapping.description == "Description"
+    assert mapping.amount == "Argent entrant/sortant"
+    assert mapping.category == "Catégorie"
+
+    parse_opts = csv_io.ParseOptions(
+        decimal=options["decimal"], date_format=options["date_format"]
+    )
+    first = csv_io.normalize_row(rows[0], mapping, parse_opts)
+    assert first["date"] == "2026-08-31"
+    assert first["type"] == "income"
+    assert first["amount"] == 144.15
+
+    fee = csv_io.normalize_row(rows[1], mapping, parse_opts)
+    assert fee["date"] == "2026-09-04"
+    assert fee["type"] == "expense"
+    assert fee["amount"] == 7.99
+
+    big = csv_io.normalize_row(rows[2], mapping, parse_opts)
+    assert big["date"] == "2026-11-29"
+    assert big["amount"] == 1200.0
+    assert big["signed_amount"] == -1200.0
+
+
+def test_credit_agricole_cp1252_debit_credit_euros():
+    raw = (FIXTURES / "credit_agricole_sample.csv").read_bytes()
+    text = raw.decode("cp1252")
+    delim, headers, rows = csv_io.read_csv_rows(text)
+    assert delim == ";"
+    assert headers == [
+        "Date d'opération",
+        "Libellé",
+        "Débit euros",
+        "Crédit euros",
+    ]
+    assert len(rows) == 3
+
+    mapping, options = csv_io.suggest_mapping(headers)
+    assert mapping is not None
+    assert mapping.date == "Date d'opération"
+    assert mapping.description == "Libellé"
+    assert mapping.debit == "Débit euros"
+    assert mapping.credit == "Crédit euros"
+    assert options == {"decimal": ",", "date_format": "DD/MM/YYYY"}
+
+    parse_opts = csv_io.ParseOptions(
+        decimal=options["decimal"], date_format=options["date_format"]
+    )
+    income = csv_io.normalize_row(rows[0], mapping, parse_opts)
+    assert income["date"] == "2026-12-08"
+    assert income["type"] == "income"
+    assert income["amount"] == 22.5
+    assert "\n" not in income["description"]
+    assert "CPAM TEST" in income["description"]
+
+    big = csv_io.normalize_row(rows[1], mapping, parse_opts)
+    assert big["type"] == "expense"
+    assert big["amount"] == 1000.0
+    assert big["transfer_suggested"] is True

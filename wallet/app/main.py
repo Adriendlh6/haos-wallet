@@ -348,7 +348,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.15.8")
+app = FastAPI(title="HA Finances", version="1.15.11")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -2626,7 +2626,7 @@ async def csv_import_inspect(payload: CsvImportInspectIn) -> dict[str, Any]:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    suggested = csv_io.suggest_native_mapping(headers)
+    suggested, suggested_options = csv_io.suggest_mapping(headers)
     return {
         "delimiter": delimiter,
         "headers": headers,
@@ -2645,6 +2645,7 @@ async def csv_import_inspect(payload: CsvImportInspectIn) -> dict[str, Any]:
             if suggested
             else None
         ),
+        "suggested_options": suggested_options,
     }
 
 

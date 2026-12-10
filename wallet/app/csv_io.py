@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date as date_type
 from datetime import datetime
@@ -15,10 +16,57 @@ DATE_FORMATS = ("YYYY-MM-DD", "DD/MM/YYYY")
 DecimalSep = Literal[",", "."]
 DateFormat = Literal["YYYY-MM-DD", "DD/MM/YYYY"]
 
-_CURRENCY_RE = re.compile(r"[€$£\s\u00a0]")
+_CURRENCY_RE = re.compile(r"[€$£]")
+_THOUSANDS_RE = re.compile(r"[\s\u00a0\u202f\u2009]")
 _VIR_RE = re.compile(r"\bvir(?:ement)?\b", re.IGNORECASE)
 _VERS_RE = re.compile(r"\bvers\s+(.+)$", re.IGNORECASE)
 _DEPUIS_RE = re.compile(r"\bdepuis\s+(.+)$", re.IGNORECASE)
+_FR_DATE_RE = re.compile(
+    r"^(\d{1,2})\s+([A-Za-zÀ-ÿ.]+)\s+(\d{4})$",
+    re.IGNORECASE,
+)
+_FR_MONTHS = {
+    "janvier": 1,
+    "janv": 1,
+    "février": 2,
+    "fevrier": 2,
+    "févr": 2,
+    "fevr": 2,
+    "mars": 3,
+    "avril": 4,
+    "avr": 4,
+    "mai": 5,
+    "juin": 6,
+    "juillet": 7,
+    "juil": 7,
+    "août": 8,
+    "aout": 8,
+    "septembre": 9,
+    "sept": 9,
+    "octobre": 10,
+    "oct": 10,
+    "novembre": 11,
+    "nov": 11,
+    "décembre": 12,
+    "decembre": 12,
+    "déc": 12,
+    "dec": 12,
+}
+_PREAMBLE_PENALTY = (
+    "information",
+    "institution",
+    "ouverture",
+    "fermeture",
+    "récapitulatif",
+    "recapitulatif",
+    "solde d'ouverture",
+    "solde de clôture",
+    "solde de cloture",
+    "valeur des dépôts",
+    "valeur des depots",
+    "iban",
+    "---------",
+)
 _TYPE_ALIASES = {
     "expense": "expense",
     "dépense": "expense",
@@ -74,10 +122,21 @@ def detect_delimiter(text: str) -> str:
     return ";"
 
 
+def _fold(text: str) -> str:
+    """Lowercase ASCII fold for accent-insensitive header matching."""
+    normalized = unicodedata.normalize("NFKD", text or "")
+    without_marks = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    return without_marks.lower().strip()
+
+
 def _clean_header_names(raw_headers: list[str]) -> list[str]:
+    # Drop trailing empty header cells (Crédit Agricole adds a spare ';').
+    trimmed = list(raw_headers)
+    while trimmed and not str(trimmed[-1]).strip():
+        trimmed.pop()
     clean_names: list[str] = []
     seen: dict[str, int] = {}
-    for raw in raw_headers:
+    for raw in trimmed:
         name = str(raw).strip() if raw is not None else ""
         if not name:
             name = "colonne"
@@ -87,32 +146,60 @@ def _clean_header_names(raw_headers: list[str]) -> list[str]:
     return clean_names
 
 
-def _is_header_candidate(cells: list[str]) -> bool:
+def _header_score(cells: list[str]) -> int:
+    """Score how likely a row is a transaction-table header (not preamble)."""
     nonempty = [str(cell).strip() for cell in cells if str(cell).strip()]
     if len(nonempty) < 2:
-        return False
-    # Prefer a row that looks like labels, not a pure data row of amounts/dates only.
-    joined = " ".join(nonempty).lower()
-    keywords = (
-        "date",
-        "libelle",
-        "libellé",
-        "montant",
-        "debit",
-        "débit",
-        "credit",
-        "crédit",
-        "description",
-        "amount",
-        "type",
-        "category",
-        "catégorie",
+        return 0
+    joined = _fold(" ".join(nonempty))
+    if any(_fold(token) in joined for token in _PREAMBLE_PENALTY):
+        return -5
+    if all(cell.strip("-–— ") == "" or set(cell) <= {"-"} for cell in nonempty):
+        return -10
+
+    score = 0
+    # Exact-ish column roles (count distinct roles, not substring spam).
+    roles = {
+        "date": ("date", "date d'operation", "date operation"),
+        "description": (
+            "description",
+            "libelle",
+            "label",
+            "intitule",
+        ),
+        "amount": (
+            "montant",
+            "amount",
+            "somme",
+            "argent entrant",
+            "argent sortant",
+            "argent entrant/sortant",
+        ),
+        "debit": ("debit", "debit euros"),
+        "credit": ("credit", "credit euros"),
+        "category": ("categorie", "category"),
+        "type": ("type",),
+        "balance": ("solde", "balance"),
+    }
+    for role, keys in roles.items():
+        if any(key in joined for key in keys):
+            score += 3 if role in {"date", "description", "amount"} else 2
+
+    # Prefer denser header rows (transaction tables have several columns).
+    if len(nonempty) >= 4:
+        score += 2
+    elif len(nonempty) == 2:
+        score -= 1
+
+    # Data-looking cells (amounts/dates as values) are weak headers.
+    dataish = sum(
+        1
+        for cell in nonempty
+        if re.fullmatch(r"-?\d+[.,]\d{2}€?", cell.replace("\u202f", "").replace(" ", ""))
+        or re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", cell)
     )
-    if any(key in joined for key in keywords):
-        return True
-    # Fallback: several textual cells
-    alpha = sum(1 for cell in nonempty if re.search(r"[A-Za-zÀ-ÿ]", cell))
-    return alpha >= 2
+    score -= dataish * 2
+    return score
 
 
 def read_csv_rows(
@@ -139,19 +226,24 @@ def read_csv_rows(
             "CSV vide ou illisible (vérifiez l’encodage UTF-8 / Windows-1252)"
         )
 
-    header_index = nonempty_indexes[0]
-    for index in nonempty_indexes[:30]:
-        if _is_header_candidate(all_rows[index]):
-            header_index = index
-            break
+    best_index = nonempty_indexes[0]
+    best_score = _header_score(all_rows[best_index])
+    for index in nonempty_indexes[:40]:
+        score = _header_score(all_rows[index])
+        if score > best_score:
+            best_score = score
+            best_index = index
+    if best_score < 4:
+        # Fallback: first nonempty row (legacy behaviour for tiny/odd files).
+        best_index = nonempty_indexes[0]
 
-    raw_headers = all_rows[header_index]
+    raw_headers = all_rows[best_index]
     if not any(cell.strip() for cell in raw_headers):
         raise ValueError("CSV sans en-têtes")
 
     clean_names = _clean_header_names(raw_headers)
     rows: list[dict[str, str]] = []
-    for raw_row in all_rows[header_index + 1 :]:
+    for raw_row in all_rows[best_index + 1 :]:
         if not any(cell.strip() for cell in raw_row):
             continue
         item: dict[str, str] = {}
@@ -164,6 +256,7 @@ def read_csv_rows(
 
 def parse_amount(raw: str, decimal: DecimalSep) -> float:
     text = _CURRENCY_RE.sub("", (raw or "").strip())
+    text = _THOUSANDS_RE.sub("", text)
     if not text or text in {"-", "+", "."}:
         raise ValueError("Montant vide")
     negative = False
@@ -190,6 +283,22 @@ def parse_amount(raw: str, decimal: DecimalSep) -> float:
     return -value if negative else value
 
 
+def _parse_french_long_date(text: str) -> str | None:
+    match = _FR_DATE_RE.match(text.strip())
+    if not match:
+        return None
+    day = int(match.group(1))
+    month_raw = match.group(2).lower().rstrip(".")
+    year = int(match.group(3))
+    month = _FR_MONTHS.get(month_raw)
+    if month is None:
+        return None
+    try:
+        return date_type(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
 def parse_date(raw: str, date_format: DateFormat) -> str:
     text = (raw or "").strip()
     if not text:
@@ -197,13 +306,19 @@ def parse_date(raw: str, date_format: DateFormat) -> str:
     if date_format == "YYYY-MM-DD":
         try:
             return date_type.fromisoformat(text).isoformat()
-        except ValueError as exc:
-            raise ValueError(f"Date invalide: {raw}") from exc
+        except ValueError:
+            french = _parse_french_long_date(text)
+            if french:
+                return french
+            raise ValueError(f"Date invalide: {raw}") from None
     for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y"):
         try:
             return datetime.strptime(text, fmt).date().isoformat()
         except ValueError:
             continue
+    french = _parse_french_long_date(text)
+    if french:
+        return french
     raise ValueError(f"Date invalide: {raw}")
 
 
@@ -250,7 +365,7 @@ def normalize_row(
         raise ValueError("Colonnes débit et crédit identiques")
 
     date_value = parse_date(_cell(row, mapping.date), options.date_format)
-    description = _cell(row, mapping.description)[:200]
+    description = re.sub(r"\s+", " ", _cell(row, mapping.description)).strip()[:200]
     category_name = _cell(row, mapping.category) if mapping.category else ""
     to_account_raw = _cell(row, mapping.to_account) if mapping.to_account else ""
 
@@ -355,9 +470,23 @@ def normalize_row(
     }
 
 
+def _pick_header(headers: list[str], candidates: tuple[str, ...]) -> str | None:
+    folded = [(header, _fold(header)) for header in headers]
+    folded_candidates = tuple(_fold(candidate) for candidate in candidates)
+    for candidate in folded_candidates:
+        for header, key in folded:
+            if key == candidate:
+                return header
+    for candidate in folded_candidates:
+        for header, key in folded:
+            if candidate in key:
+                return header
+    return None
+
+
 def suggest_native_mapping(headers: list[str]) -> ColumnMapping | None:
-    lowered = {header.lower(): header for header in headers}
-    if all(name in lowered for name in ("date", "type", "amount", "description")):
+    folded = {_fold(header): header for header in headers}
+    if all(name in folded for name in ("date", "type", "amount", "description")):
         to_account = None
         for key in (
             "to_account",
@@ -366,18 +495,90 @@ def suggest_native_mapping(headers: list[str]) -> ColumnMapping | None:
             "contrepartie",
             "destinataire",
         ):
-            if key in lowered:
-                to_account = lowered[key]
+            if _fold(key) in folded:
+                to_account = folded[_fold(key)]
                 break
         return ColumnMapping(
-            date=lowered["date"],
-            description=lowered["description"],
-            amount=lowered["amount"],
-            category=lowered.get("category"),
-            type=lowered["type"],
+            date=folded["date"],
+            description=folded["description"],
+            amount=folded["amount"],
+            category=folded.get("category") or folded.get("categorie"),
+            type=folded["type"],
             to_account=to_account,
         )
     return None
+
+
+def suggest_mapping(headers: list[str]) -> tuple[ColumnMapping | None, dict[str, str] | None]:
+    """Return (mapping, suggested parse options) for native or bank-style CSVs."""
+    native = suggest_native_mapping(headers)
+    if native is not None:
+        return native, {"decimal": ".", "date_format": "YYYY-MM-DD"}
+
+    date_col = _pick_header(
+        headers,
+        (
+            "date d'operation",
+            "date operation",
+            "date comptable",
+            "completed date",
+            "date",
+        ),
+    )
+    description_col = _pick_header(
+        headers,
+        (
+            "description",
+            "libelle",
+            "label",
+            "intitule",
+            "detail",
+        ),
+    )
+    amount_col = _pick_header(
+        headers,
+        (
+            "argent entrant/sortant",
+            "montant",
+            "amount",
+            "somme",
+            "money in/out",
+            "argent entrant",
+        ),
+    )
+    debit_col = _pick_header(headers, ("debit euros", "debit"))
+    credit_col = _pick_header(headers, ("credit euros", "credit"))
+    category_col = _pick_header(headers, ("categorie", "category"))
+    type_col = _pick_header(headers, ("type",))
+
+    if not date_col or not description_col:
+        return None, None
+
+    # Prefer a single signed amount column when both amount and debit/credit exist.
+    if amount_col and amount_col not in {debit_col, credit_col}:
+        return (
+            ColumnMapping(
+                date=date_col,
+                description=description_col,
+                amount=amount_col,
+                category=category_col,
+                type=type_col,
+            ),
+            {"decimal": ",", "date_format": "DD/MM/YYYY"},
+        )
+    if debit_col or credit_col:
+        return (
+            ColumnMapping(
+                date=date_col,
+                description=description_col,
+                debit=debit_col,
+                credit=credit_col,
+                category=category_col,
+                type=type_col,
+            ),
+            {"decimal": ",", "date_format": "DD/MM/YYYY"},
+        )
+    return None, None
 
 
 def build_native_csv(rows: list[dict[str, Any]]) -> str:

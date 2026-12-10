@@ -1,5 +1,5 @@
 name: "HA Finances"
-version: "1.15.8"
+version: "1.15.11"
 slug: wallet
 description: >-
   Application de finances personnelles.

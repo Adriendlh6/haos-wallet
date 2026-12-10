@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
 
 def test_csv_export_native_round_trip(client, accounts):
     account = accounts("Courant")
@@ -200,6 +204,115 @@ def test_csv_import_rejects_missing_account(client):
         },
     )
     assert response.status_code == 400
+
+
+def test_csv_credit_agricole_inspect_preview_commit(client, accounts):
+    account = accounts("CA")
+    content = (FIXTURES / "credit_agricole_sample.csv").read_bytes().decode("cp1252")
+    inspect = client.post(
+        "/api/transactions/import/csv/inspect",
+        json={"content": content},
+    )
+    assert inspect.status_code == 200, inspect.text
+    payload = inspect.json()
+    assert payload["headers"] == [
+        "Date d'opération",
+        "Libellé",
+        "Débit euros",
+        "Crédit euros",
+    ]
+    suggested = payload["suggested_mapping"]
+    assert suggested["debit"] == "Débit euros"
+    assert suggested["credit"] == "Crédit euros"
+    assert payload["suggested_options"]["decimal"] == ","
+
+    preview = client.post(
+        "/api/transactions/import/csv/preview",
+        json={
+            "content": content,
+            "account_id": account["id"],
+            "mapping": suggested,
+            "options": {
+                "delimiter": payload["delimiter"],
+                **payload["suggested_options"],
+            },
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    assert data["summary"]["ok"] == 3
+    assert data["rows"][1]["amount"] == 1000.0
+    assert "\n" not in (data["rows"][0]["description"] or "")
+
+    commit = client.post(
+        "/api/transactions/import/csv",
+        json={
+            "content": content,
+            "account_id": account["id"],
+            "mapping": suggested,
+            "options": {
+                "delimiter": payload["delimiter"],
+                **payload["suggested_options"],
+            },
+            "import_indexes": [1, 2, 3],
+        },
+    )
+    assert commit.status_code == 200, commit.text
+    assert commit.json()["imported"] == 3
+
+
+def test_csv_revolut_fr_inspect_preview_commit(client, accounts):
+    account = accounts("Revolut")
+    content = (FIXTURES / "revolut_fr_sample.csv").read_text(encoding="utf-8-sig")
+    inspect = client.post(
+        "/api/transactions/import/csv/inspect",
+        json={"content": content},
+    )
+    assert inspect.status_code == 200, inspect.text
+    payload = inspect.json()
+    assert payload["headers"][0] == "Date"
+    assert payload["row_count"] == 3
+    suggested = payload["suggested_mapping"]
+    assert suggested["amount"] == "Argent entrant/sortant"
+    assert payload["suggested_options"]["decimal"] == ","
+    assert payload["suggested_options"]["date_format"] == "DD/MM/YYYY"
+
+    preview = client.post(
+        "/api/transactions/import/csv/preview",
+        json={
+            "content": content,
+            "account_id": account["id"],
+            "mapping": suggested,
+            "options": {
+                "delimiter": payload["delimiter"],
+                **payload["suggested_options"],
+            },
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    assert data["summary"]["ok"] == 3
+    assert data["rows"][0]["date"] == "2026-08-31"
+    assert data["rows"][1]["date"] == "2026-09-04"
+    assert data["rows"][2]["amount"] == 1200.0
+
+    commit = client.post(
+        "/api/transactions/import/csv",
+        json={
+            "content": content,
+            "account_id": account["id"],
+            "mapping": suggested,
+            "options": {
+                "delimiter": payload["delimiter"],
+                **payload["suggested_options"],
+            },
+            "import_indexes": [1, 2, 3],
+        },
+    )
+    assert commit.status_code == 200, commit.text
+    assert commit.json()["imported"] == 3
+    listed = client.get(f"/api/transactions?account_id={account['id']}")
+    assert listed.json()["total"] == 3
 
 
 def test_csv_transfer_detection_and_commit_two_legs(client, accounts):

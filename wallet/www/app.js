@@ -5213,17 +5213,56 @@
     $("csv-dup-actions").hidden = dupTotal === 0;
   }
 
+  function scoreCsvEncoding(text) {
+    if (!text) return -9999;
+    const sample = text.slice(0, 8000);
+    const lower = sample.toLowerCase();
+    let score = 0;
+    // Replacement / mojibake markers
+    for (const ch of sample) {
+      if (ch === "\uFFFD" || ch === "�") score -= 8;
+    }
+    if (/Ã.|Â.|opÃ|libellÃ|dÃ.bit|crÃ.dit/i.test(sample)) score -= 20;
+    const keywords = [
+      "date",
+      "opération",
+      "operation",
+      "libellé",
+      "libelle",
+      "débit",
+      "debit",
+      "crédit",
+      "credit",
+      "description",
+      "montant",
+      "argent entrant",
+    ];
+    keywords.forEach((word) => {
+      if (lower.includes(word)) score += 5;
+    });
+    // Prefer text that still has common French accents intact.
+    if (/[éèêàùôç]/i.test(sample)) score += 3;
+    return score;
+  }
+
   async function readCsvText(file) {
     const buffer = await file.arrayBuffer();
-    try {
-      return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
-    } catch {
+    const encodings = ["utf-8", "windows-1252", "iso-8859-1"];
+    let best = "";
+    let bestScore = -Infinity;
+    encodings.forEach((encoding) => {
       try {
-        return new TextDecoder("windows-1252").decode(buffer);
-      } catch {
-        return new TextDecoder("iso-8859-1").decode(buffer);
+        const text = new TextDecoder(encoding).decode(buffer);
+        const score = scoreCsvEncoding(text);
+        if (score > bestScore) {
+          bestScore = score;
+          best = text;
+        }
+      } catch (_error) {
+        /* encoding unsupported */
       }
-    }
+    });
+    return best;
   }
 
   function setCsvBusy(busy, label) {
@@ -5537,19 +5576,38 @@
 
   $("csv-map-amount-mode").addEventListener("change", syncCsvAmountMode);
 
+  function resetCsvImportFileState() {
+    csvImport.content = "";
+    csvImport.headers = [];
+    csvImport.previewRows = [];
+    $("csv-import-delimiter").value = "";
+    $("csv-import-decimal").value = ",";
+    $("csv-import-date-format").value = "DD/MM/YYYY";
+    $("csv-map-amount-mode").value = "amount";
+    $("csv-preview-wrap").hidden = true;
+    $("csv-preview-body").innerHTML = "";
+    $("csv-dup-actions").hidden = true;
+    $("csv-import-mapping").hidden = true;
+    $("btn-csv-commit").disabled = true;
+    $("btn-csv-commit").textContent = "Importer";
+    $("btn-csv-preview").disabled = true;
+    syncCsvAmountMode();
+  }
+
   $("csv-import-file").addEventListener("change", async (event) => {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
     setCsvBusy(true, "Analyse du fichier…");
+    // Always re-detect options for the new file (avoid Revolut "," stuck on CA ";").
+    resetCsvImportFileState();
     try {
       csvImport.content = await readCsvText(file);
-      csvImport.previewRows = [];
       $("csv-import-file-name").textContent = file.name;
       const inspected = await api("api/transactions/import/csv/inspect", {
         method: "POST",
         body: JSON.stringify({
           content: csvImport.content,
-          delimiter: $("csv-import-delimiter").value || null,
+          delimiter: null,
         }),
       });
       csvImport.headers = inspected.headers;
@@ -5571,18 +5629,23 @@
       fillCsvColumnSelect($("csv-map-category"), headers, true);
 
       const suggested = inspected.suggested_mapping;
+      const suggestedOptions = inspected.suggested_options || {};
       if (suggested) {
-        $("csv-map-amount-mode").value = "amount";
+        const split = Boolean(suggested.debit || suggested.credit);
+        $("csv-map-amount-mode").value = split ? "split" : "amount";
         $("csv-map-date").value = suggested.date;
         $("csv-map-description").value = suggested.description;
-        $("csv-map-amount").value = suggested.amount;
+        if (suggested.amount) $("csv-map-amount").value = suggested.amount;
+        if (suggested.debit) $("csv-map-debit").value = suggested.debit;
+        if (suggested.credit) $("csv-map-credit").value = suggested.credit;
         if (suggested.type) $("csv-map-type").value = suggested.type;
         if (suggested.to_account) {
           $("csv-map-to-account").value = suggested.to_account;
         }
         if (suggested.category) $("csv-map-category").value = suggested.category;
-        $("csv-import-date-format").value = "YYYY-MM-DD";
-        $("csv-import-decimal").value = ".";
+        $("csv-import-date-format").value =
+          suggestedOptions.date_format || "DD/MM/YYYY";
+        $("csv-import-decimal").value = suggestedOptions.decimal || ",";
       } else {
         $("csv-map-date").value = guessCsvHeader(headers, [
           "date",
@@ -5599,6 +5662,7 @@
           "intitule",
         ]);
         $("csv-map-amount").value = guessCsvHeader(headers, [
+          "argent entrant/sortant",
           "montant",
           "amount",
           "somme",
@@ -5621,9 +5685,6 @@
       $("csv-import-summary").hidden = false;
       $("csv-import-summary").textContent =
         `${inspected.row_count} ligne${inspected.row_count > 1 ? "s" : ""} détectée${inspected.row_count > 1 ? "s" : ""} — vérifiez le mapping puis Aperçu`;
-      $("csv-preview-wrap").hidden = true;
-      $("csv-dup-actions").hidden = true;
-      $("btn-csv-commit").disabled = true;
       $("btn-csv-preview").disabled = false;
       $("btn-csv-pick-file").disabled = false;
       showToast("Fichier analysé", "ok");
@@ -5642,11 +5703,14 @@
           : "Impossible de lire ce fichier CSV";
       reportError(error);
     } finally {
+      // Allow selecting the same path again and avoid stale input state.
+      $("csv-import-file").value = "";
       setCsvBusy(false);
     }
   });
 
   $("btn-csv-pick-file").addEventListener("click", () => {
+    $("csv-import-file").value = "";
     $("csv-import-file").click();
   });
 

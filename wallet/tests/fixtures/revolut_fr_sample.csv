@@ -1,0 +1,23 @@
+﻿"Comptes courants Récapitulatifs",,,,,,,
+,,,,,,,
+"Compte personnel (EUR)",,,,,,,
+,,,,,,,
+"Informations du compte courant",,,,,,,
+"Numéro de compte (IBAN)","FR7600000000000000000000000","Date d'ouverture","30 août 2026",,,,
+"Type de compte",Individuel,"Date de fermeture",,,,,
+,,,,,,,
+"Valeur des dépôts",,,,,,,
+,,"Solde d'ouverture","0,00€",,,,
+,,"Solde de clôture","156,25€",,,,
+,,,,,,,
+---------,,,,,,,
+,,,,,,,
+"Comptes courants Relevés de transactions",,,,,,,
+,,,,,,,
+"Compte personnel (EUR)",,,,,,,
+,,,,,,,
+"Relevé des transactions",,,,,,,
+Date,Description,Catégorie,"Argent entrant/sortant",Solde,"Impôt retenu","Autres taxes",Frais
+"31 août 2026","Paiement envoyé par CLIENT",Rechargez,"144,15€","144,15€","0,00€","0,00€","0,00€"
+"4 sept. 2026","Frais de livraison de carte",Commerçant,"-7,99€","136,16€","0,00€","0,00€","7,99€"
+"29 nov. 2026","Épargne",Autres,"-1 200,00€","0,88€","0,00€","0,00€","0,00€"
