@@ -32,7 +32,13 @@ Préférez le dépôt **GitHub** public (HAOS charge les add-ons depuis une URL 
 
 `https://github.com/Adriendlh6/haos-wallet`
 
+[![Ajouter le dépôt dans Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FAdriendlh6%2Fhaos-wallet)
+
 ### 1. Ajouter le dépôt personnalisé
+
+Le plus simple : cliquez sur le badge ci-dessus (ouvre Home Assistant avec l’URL déjà remplie), puis validez **Ajouter**.
+
+Sinon, à la main :
 
 1. Ouvrez **Paramètres → Modules complémentaires → Boutique des modules complémentaires**.
 2. Menu (⋮) en haut à droite → **Dépôts**.

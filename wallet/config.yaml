@@ -2,7 +2,7 @@ name: "HA Finances"
 version: "1.15.7"
 slug: wallet
 description: >-
-  Application de finances personnelles inspirée de BudgetBakers Wallet.
+  Application de finances personnelles.
   Gérez vos comptes et transactions (données stockées dans le volume de l'add-on).
   Feedback / bugs : https://github.com/Adriendlh6/haos-wallet/issues
 url: "https://github.com/Adriendlh6/haos-wallet"
