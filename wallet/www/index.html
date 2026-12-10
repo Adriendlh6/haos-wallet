@@ -2103,6 +2103,74 @@
       </div>
     </dialog>
 
+    <dialog id="account-setup-wizard" class="dialog">
+      <div class="dialog-panel settings account-setup-wizard">
+        <h2>Configurer le compte</h2>
+        <p class="hint" id="account-setup-subtitle"></p>
+        <ol class="wizard-steps" id="account-setup-steps" aria-label="Étapes">
+          <li data-step="1"><span class="wizard-step-num">1</span><span class="wizard-step-label">Création</span></li>
+          <li data-step="2"><span class="wizard-step-num">2</span><span class="wizard-step-label">CSV</span></li>
+          <li data-step="3"><span class="wizard-step-num">3</span><span class="wizard-step-label">Récurr.</span></li>
+          <li data-step="4"><span class="wizard-step-num">4</span><span class="wizard-step-label">Catég.</span></li>
+        </ol>
+
+        <section class="wizard-pane" id="wizard-pane-2" hidden>
+          <h3>Importer un relevé CSV</h3>
+          <p class="hint">
+            Exportez le CSV tel quel depuis votre banque (évitez Excel). Un fichier =
+            ce compte. Vous pourrez passer cette étape.
+          </p>
+          <div class="dialog-actions">
+            <button class="btn ghost" type="button" id="wizard-csv-skip">
+              Passer
+            </button>
+            <button class="btn primary" type="button" id="wizard-csv-open">
+              Choisir un CSV
+            </button>
+          </div>
+        </section>
+
+        <section class="wizard-pane" id="wizard-pane-3" hidden>
+          <h3>Paiements récurrents détectés</h3>
+          <p class="hint">
+            Cochez les motifs à transformer en paiements planifiés mensuels.
+          </p>
+          <p class="hint" id="wizard-recurring-empty" hidden>
+            Aucune récurrence nette trouvée (il faut au moins 3 occurrences sur 2 mois).
+          </p>
+          <div class="wizard-list" id="wizard-recurring-list"></div>
+          <div class="dialog-actions">
+            <button class="btn ghost" type="button" id="wizard-recurring-skip">
+              Passer
+            </button>
+            <button class="btn primary" type="button" id="wizard-recurring-apply">
+              Créer les planifiés
+            </button>
+          </div>
+        </section>
+
+        <section class="wizard-pane" id="wizard-pane-4" hidden>
+          <h3>Catégoriser les libellés</h3>
+          <p class="hint">
+            Assignez une catégorie aux libellés récurrents (appliqué sur l’historique
+            importé).
+          </p>
+          <p class="hint" id="wizard-categories-empty" hidden>
+            Pas assez de libellés répétés pour proposer des regroupements.
+          </p>
+          <div class="wizard-list" id="wizard-categories-list"></div>
+          <div class="dialog-actions">
+            <button class="btn ghost" type="button" id="wizard-categories-skip">
+              Terminer
+            </button>
+            <button class="btn primary" type="button" id="wizard-categories-apply">
+              Appliquer
+            </button>
+          </div>
+        </section>
+      </div>
+    </dialog>
+
     <dialog id="csv-import-dialog" class="dialog">
       <div class="dialog-panel settings">
         <h2>Importer un CSV</h2>

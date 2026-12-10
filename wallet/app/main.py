@@ -23,7 +23,7 @@ from pydantic import (
     model_validator,
 )
 
-from . import auth, csv_io, db, loan_schedule, spaces
+from . import auth, csv_io, db, loan_schedule, setup_analyze, spaces
 
 WWW_DIR = Path(__file__).resolve().parent.parent / "www"
 
@@ -348,7 +348,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.15.11")
+app = FastAPI(title="HA Finances", version="1.16.0")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -1022,6 +1022,186 @@ async def get_account(account_id: int) -> dict[str, Any]:
         if row is None:
             raise HTTPException(status_code=404, detail="Compte introuvable")
         return await enrich_account(conn, row)
+
+
+class SetupScheduledItem(BaseModel):
+    name: Name120
+    type: Literal["expense", "income"]
+    amount: float = Field(gt=0)
+    start_date: str = Field(pattern=DATE_PATTERN)
+    category_id: int | None = None
+
+    @field_validator("start_date")
+    @classmethod
+    def _valid_start(cls, value: str) -> str:
+        try:
+            date_type.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("Date invalide") from exc
+        return value
+
+
+class SetupScheduledIn(BaseModel):
+    items: list[SetupScheduledItem] = Field(default_factory=list, max_length=40)
+
+
+class SetupCategoryAssignment(BaseModel):
+    category_id: int
+    transaction_ids: list[int] = Field(min_length=1, max_length=500)
+
+
+class SetupCategoriesIn(BaseModel):
+    assignments: list[SetupCategoryAssignment] = Field(
+        default_factory=list, max_length=50
+    )
+
+
+async def _load_account_tx_rows(conn: Any, account_id: int) -> list[dict[str, Any]]:
+    cursor = await conn.execute(
+        """
+        SELECT id, date, amount, description, category_id, transfer_id
+        FROM transactions
+        WHERE account_id = ?
+        ORDER BY date ASC, id ASC
+        """,
+        (account_id,),
+    )
+    return [dict(row) for row in await cursor.fetchall()]
+
+
+@app.post("/api/accounts/{account_id}/analyze/recurring")
+async def analyze_account_recurring(account_id: int) -> dict[str, Any]:
+    async with db.get_connection() as conn:
+        await get_account_row(conn, account_id, "Compte introuvable")
+        rows = await _load_account_tx_rows(conn, account_id)
+        candidates = setup_analyze.analyze_recurring_payments(rows)
+        return {"account_id": account_id, "candidates": candidates}
+
+
+@app.post("/api/accounts/{account_id}/setup/scheduled", status_code=201)
+async def setup_account_scheduled(
+    account_id: int, payload: SetupScheduledIn
+) -> dict[str, Any]:
+    created: list[dict[str, Any]] = []
+    async with db.get_connection() as conn:
+        await get_account_row(conn, account_id, "Compte introuvable")
+        for item in payload.items:
+            scheduled = ScheduledIn(
+                name=item.name,
+                type=item.type,
+                account_id=account_id,
+                amount=item.amount,
+                category_id=item.category_id,
+                frequency="monthly",
+                interval_count=1,
+                start_date=item.start_date,
+                active=True,
+            )
+            schedule = normalise_schedule(scheduled)
+            label_ids = await validate_transaction_payload(
+                conn, scheduled_as_transaction(scheduled, scheduled.start_date)
+            )
+            cursor = await conn.execute(
+                """
+                INSERT INTO scheduled_payments
+                    (name, type, account_id, to_account_id, amount, category_id,
+                     frequency, interval_count, start_date, end_date, max_occurrences,
+                     active, debt_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    scheduled.name,
+                    scheduled.type,
+                    account_id,
+                    None,
+                    scheduled.amount,
+                    scheduled.category_id,
+                    scheduled.frequency,
+                    schedule["interval_count"],
+                    scheduled.start_date,
+                    schedule["end_date"],
+                    schedule["max_occurrences"],
+                    1,
+                    None,
+                ),
+            )
+            payment_id = cursor.lastrowid
+            await save_scheduled_labels(conn, payment_id, label_ids)
+            created.append(await fetch_scheduled(conn, payment_id))
+        await conn.commit()
+    return {"created": len(created), "payments": created}
+
+
+@app.post("/api/accounts/{account_id}/analyze/categories")
+async def analyze_account_categories(account_id: int) -> dict[str, Any]:
+    async with db.get_connection() as conn:
+        await get_account_row(conn, account_id, "Compte introuvable")
+        rows = await _load_account_tx_rows(conn, account_id)
+        cursor = await conn.execute(
+            """
+            SELECT description, category_id, amount
+            FROM transactions
+            WHERE transfer_id IS NULL AND category_id IS NOT NULL
+              AND description IS NOT NULL AND TRIM(description) != ''
+            """
+        )
+        global_votes: dict[str, dict[int, int]] = {}
+        for row in await cursor.fetchall():
+            key = setup_analyze.normalize_description(row["description"]).casefold()
+            if len(key) < 3:
+                continue
+            bucket = global_votes.setdefault(key, {})
+            cat = int(row["category_id"])
+            bucket[cat] = bucket.get(cat, 0) + 1
+        clusters = setup_analyze.analyze_description_categories(
+            rows, global_category_votes=global_votes
+        )
+        return {"account_id": account_id, "clusters": clusters}
+
+
+@app.post("/api/accounts/{account_id}/setup/categories")
+async def setup_account_categories(
+    account_id: int, payload: SetupCategoriesIn
+) -> dict[str, Any]:
+    updated = 0
+    async with db.get_connection() as conn:
+        await get_account_row(conn, account_id, "Compte introuvable")
+        for assignment in payload.assignments:
+            category = await fetch_category(conn, assignment.category_id)
+            placeholders = ",".join("?" for _ in assignment.transaction_ids)
+            cursor = await conn.execute(
+                f"""
+                SELECT id, amount, transfer_id
+                FROM transactions
+                WHERE account_id = ? AND id IN ({placeholders})
+                """,
+                (account_id, *assignment.transaction_ids),
+            )
+            rows = await cursor.fetchall()
+            for row in rows:
+                if row["transfer_id"] is not None:
+                    continue
+                amount = float(row["amount"])
+                tx_type = "expense" if amount < 0 else "income"
+                if category["type"] != tx_type:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"La catégorie « {category['name']} » "
+                            f"ne correspond pas au type {tx_type}"
+                        ),
+                    )
+                await conn.execute(
+                    """
+                    UPDATE transactions
+                    SET category_id = ?, updated_at = datetime('now')
+                    WHERE id = ?
+                    """,
+                    (assignment.category_id, row["id"]),
+                )
+                updated += 1
+        await conn.commit()
+    return {"updated": updated}
 
 
 async def account_month_totals(

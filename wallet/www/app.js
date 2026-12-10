@@ -3655,15 +3655,21 @@
               body: JSON.stringify(payload),
             });
             showToast("Compte mis à jour", "ok");
+            els.accountDialog.close();
+            await refreshAll();
           } else {
-            await api("api/accounts", {
+            const created = await api("api/accounts", {
               method: "POST",
               body: JSON.stringify(payload),
             });
             showToast("Compte créé", "ok");
+            els.accountDialog.close();
+            await refreshAll();
+            const setupTypes = new Set(["courant", "epargne", "autre"]);
+            if (setupTypes.has(created.type)) {
+              openAccountSetupWizard(created);
+            }
           }
-          els.accountDialog.close();
-          await refreshAll();
         },
         { button: accountSubmit, label: "Enregistrement…" }
       );
@@ -5156,7 +5162,254 @@
     content: "",
     headers: [],
     previewRows: [],
+    wizardAccountId: null,
+    onWizardDone: null,
   };
+
+  const accountSetup = {
+    accountId: null,
+    accountName: "",
+    currency: "EUR",
+    step: 2,
+  };
+
+  function openAccountSetupWizard(account) {
+    accountSetup.accountId = account.id;
+    accountSetup.accountName = account.name || "Compte";
+    accountSetup.currency = account.currency || "EUR";
+    accountSetup.step = 2;
+    $("account-setup-subtitle").textContent =
+      `${accountSetup.accountName} — finalisez l’import et les suggestions (étapes facultatives).`;
+    showWizardStep(2);
+    $("account-setup-wizard").showModal();
+  }
+
+  function closeAccountSetupWizard() {
+    accountSetup.accountId = null;
+    accountSetup.step = 2;
+    csvImport.wizardAccountId = null;
+    csvImport.onWizardDone = null;
+    const dialog = $("account-setup-wizard");
+    if (dialog.open) dialog.close();
+  }
+
+  function showWizardStep(step) {
+    accountSetup.step = step;
+    $("account-setup-steps")
+      .querySelectorAll("li")
+      .forEach((li) => {
+        const n = Number(li.dataset.step);
+        li.classList.toggle("is-active", n === step);
+        li.classList.toggle("is-done", n < step);
+      });
+    [2, 3, 4].forEach((n) => {
+      const pane = $(`wizard-pane-${n}`);
+      if (pane) pane.hidden = n !== step;
+    });
+    if (step === 3) {
+      loadWizardRecurring().catch(reportError);
+    } else if (step === 4) {
+      loadWizardCategories().catch(reportError);
+    }
+  }
+
+  async function loadWizardRecurring() {
+    const list = $("wizard-recurring-list");
+    const empty = $("wizard-recurring-empty");
+    list.innerHTML = `<p class="hint">Analyse en cours…</p>`;
+    empty.hidden = true;
+    const data = await api(
+      `api/accounts/${accountSetup.accountId}/analyze/recurring`,
+      { method: "POST", body: "{}" }
+    );
+    const candidates = data.candidates || [];
+    if (!candidates.length) {
+      list.innerHTML = "";
+      empty.hidden = false;
+      $("wizard-recurring-apply").disabled = true;
+      return;
+    }
+    $("wizard-recurring-apply").disabled = false;
+    list.innerHTML = candidates
+      .map((item, index) => {
+        const amount = money(item.amount, accountSetup.currency);
+        const kind = item.type === "income" ? "Recette" : "Dépense";
+        const amountClass =
+          item.type === "income" ? "wizard-item-amount income" : "wizard-item-amount expense";
+        return `
+          <label class="wizard-item">
+            <input type="checkbox" class="wizard-item-check wizard-recurring-check" data-index="${index}" checked />
+            <div class="wizard-item-main">
+              <strong>${escapeHtml(item.name)}</strong>
+              <div class="wizard-item-meta">
+                ${kind} · jour ${item.day_of_month} · ${item.occurrence_count} occ.
+              </div>
+            </div>
+            <span class="${amountClass}">${escapeHtml(amount)}</span>
+          </label>`;
+      })
+      .join("");
+    list._candidates = candidates;
+  }
+
+  async function loadWizardCategories() {
+    const list = $("wizard-categories-list");
+    const empty = $("wizard-categories-empty");
+    list.innerHTML = `<p class="hint">Analyse en cours…</p>`;
+    empty.hidden = true;
+    if (!state.categories.length) {
+      state.categories = await api("api/categories");
+    }
+    const data = await api(
+      `api/accounts/${accountSetup.accountId}/analyze/categories`,
+      { method: "POST", body: "{}" }
+    );
+    const clusters = data.clusters || [];
+    if (!clusters.length) {
+      list.innerHTML = "";
+      empty.hidden = false;
+      $("wizard-categories-apply").disabled = true;
+      return;
+    }
+    $("wizard-categories-apply").disabled = false;
+    list.innerHTML = clusters
+      .map((item, index) => {
+        const opts = categoryOptionsForType(item.type);
+        return `
+          <div class="wizard-item" data-index="${index}">
+            <input type="checkbox" class="wizard-item-check wizard-category-check" data-index="${index}" checked />
+            <div class="wizard-item-main">
+              <strong>${escapeHtml(item.pattern)}</strong>
+              <div class="wizard-item-meta">
+                ${item.count} opération${item.count > 1 ? "s" : ""}
+                ${
+                  item.uncategorized_count
+                    ? ` · ${item.uncategorized_count} sans catégorie`
+                    : ""
+                }
+              </div>
+            </div>
+            <select class="wizard-item-select wizard-category-select" data-index="${index}">
+              <option value="">— Choisir —</option>
+              ${opts}
+            </select>
+          </div>`;
+      })
+      .join("");
+    list._clusters = clusters;
+    list.querySelectorAll(".wizard-category-select").forEach((select) => {
+      const index = Number(select.dataset.index);
+      const suggested = clusters[index] && clusters[index].suggested_category_id;
+      if (
+        suggested != null &&
+        [...select.options].some((option) => option.value === String(suggested))
+      ) {
+        select.value = String(suggested);
+      }
+    });
+  }
+
+  $("wizard-csv-open").addEventListener("click", () => {
+    openCsvImportDialog({
+      accountId: accountSetup.accountId,
+      onDone: () => showWizardStep(3),
+    }).catch(reportError);
+  });
+
+  $("wizard-csv-skip").addEventListener("click", () => showWizardStep(3));
+
+  $("wizard-recurring-skip").addEventListener("click", () => showWizardStep(4));
+
+  $("wizard-recurring-apply").addEventListener("click", async () => {
+    const list = $("wizard-recurring-list");
+    const candidates = list._candidates || [];
+    const selected = Array.from(
+      list.querySelectorAll(".wizard-recurring-check:checked")
+    ).map((input) => candidates[Number(input.dataset.index)]);
+    if (!selected.length) {
+      showWizardStep(4);
+      return;
+    }
+    try {
+      await runBusy(
+        async () => {
+          await api(`api/accounts/${accountSetup.accountId}/setup/scheduled`, {
+            method: "POST",
+            body: JSON.stringify({
+              items: selected.map((item) => ({
+                name: item.name,
+                type: item.type,
+                amount: item.amount,
+                start_date: item.start_date,
+              })),
+            }),
+          });
+          showToast(
+            selected.length > 1
+              ? `${selected.length} paiements planifiés créés`
+              : "Paiement planifié créé",
+            "ok"
+          );
+          showWizardStep(4);
+        },
+        { button: $("wizard-recurring-apply"), label: "Création…" }
+      );
+    } catch (error) {
+      reportError(error);
+    }
+  });
+
+  $("wizard-categories-skip").addEventListener("click", async () => {
+    closeAccountSetupWizard();
+    await refreshAll();
+  });
+
+  $("wizard-categories-apply").addEventListener("click", async () => {
+    const list = $("wizard-categories-list");
+    const clusters = list._clusters || [];
+    const assignments = [];
+    list.querySelectorAll(".wizard-item").forEach((row) => {
+      const index = Number(row.dataset.index);
+      const check = row.querySelector(".wizard-category-check");
+      const select = row.querySelector(".wizard-category-select");
+      if (!check || !check.checked || !select || !select.value) return;
+      const cluster = clusters[index];
+      if (!cluster) return;
+      assignments.push({
+        category_id: Number(select.value),
+        transaction_ids: cluster.transaction_ids,
+      });
+    });
+    if (!assignments.length) {
+      closeAccountSetupWizard();
+      await refreshAll();
+      return;
+    }
+    try {
+      await runBusy(
+        async () => {
+          const result = await api(
+            `api/accounts/${accountSetup.accountId}/setup/categories`,
+            {
+              method: "POST",
+              body: JSON.stringify({ assignments }),
+            }
+          );
+          showToast(
+            result.updated
+              ? `${result.updated} opération${result.updated > 1 ? "s" : ""} catégorisée${result.updated > 1 ? "s" : ""}`
+              : "Aucune opération mise à jour",
+            "ok"
+          );
+          closeAccountSetupWizard();
+          await refreshAll();
+        },
+        { button: $("wizard-categories-apply"), label: "Application…" }
+      );
+    } catch (error) {
+      reportError(error);
+    }
+  });
 
   function isCsvImportableStatus(status) {
     return (
@@ -5489,7 +5742,7 @@
     updateCsvCommitState();
   }
 
-  async function openCsvImportDialog() {
+  async function openCsvImportDialog(options = {}) {
     if (!state.accounts.length) {
       state.accounts = await api("api/accounts");
     }
@@ -5498,6 +5751,8 @@
       showToast("Créez un compte avant d’importer un CSV");
       return;
     }
+    csvImport.wizardAccountId = options.accountId || null;
+    csvImport.onWizardDone = options.onDone || null;
     const select = $("csv-import-account");
     select.innerHTML = active
       .map(
@@ -5505,6 +5760,12 @@
           `<option value="${account.id}">${escapeHtml(account.name)}</option>`
       )
       .join("");
+    if (csvImport.wizardAccountId) {
+      select.value = String(csvImport.wizardAccountId);
+      select.disabled = true;
+    } else {
+      select.disabled = false;
+    }
     fillCsvTransferDefaultSelect();
     csvImport.content = "";
     csvImport.headers = [];
@@ -5519,7 +5780,8 @@
     $("btn-csv-commit").disabled = true;
     $("btn-csv-commit").textContent = "Importer";
     $("csv-import-file").value = "";
-    $("settings-dialog").close();
+    const settings = $("settings-dialog");
+    if (settings.open) settings.close();
     $("csv-import-dialog").showModal();
   }
 
@@ -5783,13 +6045,29 @@
         `${result.imported} opération${result.imported > 1 ? "s" : ""} importée${result.imported > 1 ? "s" : ""}`,
         "ok"
       );
+      const wizardDone = csvImport.onWizardDone;
+      csvImport.onWizardDone = null;
+      csvImport.wizardAccountId = null;
+      $("csv-import-account").disabled = false;
       $("csv-import-dialog").close();
       await refreshAll();
+      if (typeof wizardDone === "function") {
+        wizardDone();
+      }
     } catch (error) {
       reportError(error);
     } finally {
       setCsvBusy(false);
     }
+  });
+
+  $("csv-import-dialog").addEventListener("close", () => {
+    $("csv-import-account").disabled = false;
+    if (csvImport.wizardAccountId && csvImport.onWizardDone) {
+      // Cancelled from wizard: stay on step 2, clear one-shot callback only on success.
+      csvImport.onWizardDone = null;
+    }
+    csvImport.wizardAccountId = null;
   });
 
   $("lock-setup-form").addEventListener("submit", async (event) => {
