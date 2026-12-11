@@ -52,7 +52,14 @@ Sinon, à la main :
 3. Cochez éventuellement **Afficher dans la barre latérale**.
 4. Ouvrez **HA Finances** depuis le menu HA.
 
-Accès habituel : panneau latéral / ingress HA. Pour un accès direct optionnel (`http://<IP-HA>:8099`), ouvrez la fiche de l’add-on → **Réseau** et mappez le port `8099/tcp` (désactivé par défaut). Cet accès contourne l’auth HA ; avec le multi-utilisateur, préférez le panneau. Sur le LAN, activez le verrouillage par mot de passe.
+Accès habituel : panneau latéral / ingress HA.
+
+Accès direct optionnel :
+
+- HTTP : fiche add-on → **Réseau** → mapper `8099/tcp` → `http://<IP-HA>:8099`
+- HTTPS (domaine) : certificats HA dans `/ssl`, option `ssl` activée, mapper `8150/tcp` → `https://votredomaine:8150` (évite 8443, souvent déjà l’UI HA ; 8099 reste HTTP pour l’ingress)
+
+Cet accès direct contourne l’auth HA ; activez le verrouillage. Détails : [`wallet/DOCS.md`](wallet/DOCS.md).
 
 Les données (comptes / transactions) sont conservées dans le volume de l’add-on (`/data`).
 

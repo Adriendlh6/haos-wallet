@@ -1,5 +1,5 @@
 name: "HA Finances"
-version: "1.17.0"
+version: "1.18.1"
 slug: wallet
 description: >-
   Application de finances personnelles.
@@ -15,15 +15,25 @@ startup: application
 boot: auto
 ingress: true
 ingress_port: 8099
+map:
+  - ssl
 ports:
   8099/tcp: null
+  8150/tcp: null
 ports_description:
-  8099/tcp: Accès direct à l’UI (hors chemin ingress HA)
+  8099/tcp: Accès direct HTTP / ingress HA
+  8150/tcp: Accès direct HTTPS (si option ssl activée ; évite le 8443 souvent pris par HA)
 panel_icon: mdi:wallet-outline
 panel_title: HA Finances
 options:
   reset_lock: false
   multi_user: false
+  ssl: false
+  certfile: fullchain.pem
+  keyfile: privkey.pem
 schema:
   reset_lock: bool
   multi_user: bool
+  ssl: bool
+  certfile: str
+  keyfile: str

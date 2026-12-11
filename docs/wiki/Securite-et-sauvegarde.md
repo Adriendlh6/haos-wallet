@@ -43,16 +43,24 @@ Option add-on **multi_user** : 1 utilisateur Home Assistant = 1 espace SQLite is
 ## Accès réseau
 
 - Usage normal : **ingress** / barre latérale (le nom HA sert aussi au message **Bonjour** sur l’accueil).  
-- Port `8099` mappé (optionnel) : pas d’auth HA automatique.  
-  - Mono-espace : activez le verrouillage par mot de passe.  
-  - **Multi-utilisateur** : écran **Identifiant** (nom HA) + **mot de passe** de l’espace. L’utilisateur doit s’être connecté au moins une fois via le panneau HA, et avoir activé le verrouillage sur cet espace.
+- Port `8099` (HTTP) mappé (optionnel) : `http://…:8099` — pas d’auth HA automatique.  
+- Port `8150` (HTTPS) si l’option **ssl** est activée : `https://votredomaine:8150`  
+  1. Certificats dans `/ssl` (DuckDNS / Let’s Encrypt HA : souvent `fullchain.pem` + `privkey.pem`)  
+  2. Configuration add-on → `ssl` = oui → redémarrer  
+  3. Réseau → mapper `8150/tcp` (pas 8443 si ce port affiche déjà Home Assistant)  
+  4. DNS vers l’IP du HA  
+- Mono-espace : activez le verrouillage par mot de passe.  
+- **Multi-utilisateur** : écran **Identifiant** (nom HA) + **mot de passe** de l’espace (après au moins une visite via le panneau HA).
 
 ## Pièges fréquents
 
+- Utiliser `https://…:8099` : le 8099 est **HTTP** (ingress). Le HTTPS natif est sur **8150**.  
+- Ouvrir `:8443` et retomber sur l’UI HA : conflit classique — 8443 est souvent Home Assistant, pas HA Finances.  
+- `ssl` activé sans fichiers dans `/ssl` → l’add-on reste en HTTP seul (voir les logs).  
 - Laisser `reset_lock` activé → le verrouillage disparaît à chaque redémarrage.  
 - Se contenter de l’export CSV : ce n’est **pas** une sauvegarde complète.  
-- Multi-utilisateur + `:8099` sans avoir jamais ouvert l’app via HA → « Identifiant inconnu » (annuaire vide).  
-- Oublier d’activer le verrouillage sur l’espace avant d’utiliser le port direct.
+- Multi-utilisateur + port direct sans avoir jamais ouvert l’app via HA → « Identifiant inconnu ».  
+- Oublier d’activer le verrouillage sur l’espace avant d’exposer le port.
 
 ---
 

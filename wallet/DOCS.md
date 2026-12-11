@@ -120,6 +120,8 @@ Pour l’activer : **Paramètres → Modules complémentaires → HA Finances �
 
 - `reset_lock` (désactivé par défaut) : supprime le verrouillage par mot de passe au démarrage. À utiliser uniquement en cas d’oubli du mot de passe. En mode multi-utilisateur, le verrouillage de **tous** les espaces est retiré.
 - `multi_user` (désactivé par défaut) : active un espace de données séparé par utilisateur Home Assistant (voir ci-dessus).
+- `ssl` (désactivé par défaut) : active un serveur **HTTPS** sur le port **8150** avec les certificats Home Assistant montés dans `/ssl` (pas 8443 : ce port est souvent déjà celui de l’UI HA).
+- `certfile` / `keyfile` (défaut `fullchain.pem` / `privkey.pem`) : noms des fichiers sous `/ssl` (ceux produits par DuckDNS / Let’s Encrypt HA, etc.).
 
 ## Communauté
 
@@ -130,10 +132,18 @@ Ce fichier reste la **référence produit** détaillée ; le wiki est pensé pou
 
 ## Accès
 
-L’application écoute sur le port `8099` (ingress HA). Le chemin d’ingress du type `/9e59e8e3_wallet` inclut un **hash de dépôt** fixé par Home Assistant ; il n’est pas configurable.
+L’application écoute sur le port `8099` en **HTTP** (ingress HA + accès direct HTTP). Le chemin d’ingress du type `/9e59e8e3_wallet` inclut un **hash de dépôt** fixé par Home Assistant ; il n’est pas configurable. Le TLS ne peut pas être activé sur 8099 sans casser l’ingress.
 
-**Accès direct (optionnel)** : dans la fiche de l’add-on → **Réseau**, mappez le port `8099/tcp` (désactivé par défaut) vers un port hôte, par exemple `8099`. Vous pourrez alors ouvrir `http://<IP-HA>:8099` sans passer par le chemin ingress.
+**Accès direct HTTP (optionnel)** : fiche de l’add-on → **Réseau**, mappez `8099/tcp` → ouvrez `http://<IP-HA>:8099`.
 
-- Cet accès **ne passe pas** par l’authentification Home Assistant ni les en-têtes ingress.
-- Avec **multi-utilisateur**, le port direct demande **identifiant HA + mot de passe** de l’espace (voir ci-dessus). Préférez tout de même le panneau HA au quotidien.
-- Si vous ouvrez le port sur le LAN, activez le **verrouillage par mot de passe**.
+**Accès direct HTTPS avec nom de domaine (optionnel)** :
+
+1. Disposez de certificats dans `/ssl` (add-on DuckDNS, Let’s Encrypt, etc. — souvent `fullchain.pem` + `privkey.pem`).
+2. Dans **Configuration** de HA Finances : activez `ssl` (ajustez `certfile` / `keyfile` si besoin) → **Enregistrer** → **Redémarrer**.
+3. Dans **Réseau**, mappez `8150/tcp` (ex. hôte `8150`). Ne mappez pas sur **8443** si ce port ouvre déjà l’UI Home Assistant.
+4. Pointez un DNS A/AAAA vers l’IP de votre HA.
+5. Ouvrez `https://votredomaine:8150` (pas `:8099` ni `:8443` si 8443 = HA).
+
+- L’accès direct **ne passe pas** par l’auth Home Assistant ni les en-têtes ingress.
+- Avec **multi-utilisateur**, le port direct demande **identifiant HA + mot de passe** de l’espace. Préférez le panneau HA au quotidien.
+- Sur Internet / LAN exposé : activez le **verrouillage par mot de passe**.
