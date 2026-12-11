@@ -42,14 +42,17 @@ Option add-on **multi_user** : 1 utilisateur Home Assistant = 1 espace SQLite is
 
 ## Accès réseau
 
-- Usage normal : **ingress** / barre latérale.  
-- Port `8099` mappé (optionnel) : pas d’auth HA — activez le verrouillage sur le LAN.
+- Usage normal : **ingress** / barre latérale (le nom HA sert aussi au message **Bonjour** sur l’accueil).  
+- Port `8099` mappé (optionnel) : pas d’auth HA automatique.  
+  - Mono-espace : activez le verrouillage par mot de passe.  
+  - **Multi-utilisateur** : écran **Identifiant** (nom HA) + **mot de passe** de l’espace. L’utilisateur doit s’être connecté au moins une fois via le panneau HA, et avoir activé le verrouillage sur cet espace.
 
 ## Pièges fréquents
 
 - Laisser `reset_lock` activé → le verrouillage disparaît à chaque redémarrage.  
 - Se contenter de l’export CSV : ce n’est **pas** une sauvegarde complète.  
-- Multi-utilisateur + accès par IP:port → mauvais espace / pas d’identité HA.
+- Multi-utilisateur + `:8099` sans avoir jamais ouvert l’app via HA → « Identifiant inconnu » (annuaire vide).  
+- Oublier d’activer le verrouillage sur l’espace avant d’utiliser le port direct.
 
 ---
 

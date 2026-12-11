@@ -38,6 +38,7 @@ def test_api_is_open_until_a_password_is_configured(client):
         "unlocked": True,
         "timeout_minutes": 5,
         "multi_user": False,
+        "requires_username": False,
     }
 
 

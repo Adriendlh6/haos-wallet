@@ -4836,7 +4836,11 @@
     lastActivity: Date.now(),
     lastPing: 0,
     timer: null,
+    requiresUsername: false,
+    userName: "",
   };
+
+  const DEFAULT_DASH_LEDE = "Votre situation financière en un coup d’œil.";
 
   const TIMEOUT_CHOICES = [
     [1, "1 minute"],
@@ -4861,6 +4865,27 @@
     });
   }
 
+  function syncLockUsernameField() {
+    const wrap = $("lock-username-wrap");
+    const input = $("lock-username");
+    const needsUser = Boolean(lock.requiresUsername);
+    wrap.hidden = !needsUser;
+    input.required = needsUser;
+    if (!needsUser) input.value = "";
+    const greeting = $("lock-greeting");
+    if (lock.userName && !needsUser) {
+      greeting.hidden = false;
+      greeting.textContent = `Bonjour, ${lock.userName}.`;
+    } else if (needsUser) {
+      greeting.hidden = false;
+      greeting.textContent =
+        "Accès direct : saisissez votre identifiant Home Assistant et le mot de passe de l’espace.";
+    } else {
+      greeting.hidden = true;
+      greeting.textContent = "";
+    }
+  }
+
   function showLockScreen(message) {
     document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
     document.body.classList.add("is-locked");
@@ -4869,13 +4894,21 @@
     error.hidden = !message;
     error.textContent = message || "";
     $("lock-password").value = "";
-    setTimeout(() => $("lock-password").focus(), 50);
+    syncLockUsernameField();
+    setTimeout(() => {
+      if (lock.requiresUsername && !$("lock-username").value) {
+        $("lock-username").focus();
+      } else {
+        $("lock-password").focus();
+      }
+    }, 50);
   }
 
   function hideLockScreen() {
     document.body.classList.remove("is-locked");
     $("lock-screen").hidden = true;
     $("lock-password").value = "";
+    $("lock-username").value = "";
   }
 
   async function lockNow() {
@@ -4923,11 +4956,21 @@
     if (document.visibilityState === "visible") checkInactivity();
   });
 
+  function applyWelcome(user) {
+    const lede = document.querySelector("#view-dashboard .lede");
+    if (!lede) return;
+    const name = user && user.name ? String(user.name).trim() : "";
+    lede.textContent = name ? `Bonjour, ${name}.` : DEFAULT_DASH_LEDE;
+  }
+
   function applySpaceInfo(status) {
     const space = status && status.space;
+    const user = (status && status.user) || null;
     const multi = Boolean(status && status.multi_user);
     const tag = $("brand-tag");
     const settingsSpace = $("settings-space");
+    lock.requiresUsername = Boolean(status && status.requires_username);
+    lock.userName = (user && user.name) || (space && space.name) || "";
     if (multi && space && space.name) {
       tag.textContent = `Espace de ${space.name}`;
       settingsSpace.textContent = `Espace de ${space.name}`;
@@ -4937,6 +4980,7 @@
       settingsSpace.textContent = "";
       settingsSpace.hidden = true;
     }
+    applyWelcome(user || space);
   }
 
   async function loadLockStatus() {
@@ -5091,6 +5135,8 @@
       applySpaceInfo({
         multi_user: health.multi_user,
         space: health.space,
+        user: health.user,
+        requires_username: false,
       });
     } catch (error) {
       reportError(error);
@@ -6174,13 +6220,19 @@
     try {
       await runBusy(
         async () => {
+          const body = { password: $("lock-password").value };
+          if (lock.requiresUsername) {
+            body.username = $("lock-username").value.trim();
+          }
           const result = await api("api/auth/unlock", {
             method: "POST",
-            body: JSON.stringify({ password: $("lock-password").value }),
+            body: JSON.stringify(body),
           });
           setToken(result.token);
           lock.enabled = true;
+          lock.requiresUsername = false;
           lock.timeoutMinutes = result.timeout_minutes;
+          applySpaceInfo(result);
           hideLockScreen();
           startInactivityWatch();
           await refreshAll();

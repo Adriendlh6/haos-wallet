@@ -181,4 +181,4 @@ def test_setup_wizard_api_analyze_and_apply(client, accounts):
 
     health = client.get("/api/health")
     assert health.status_code == 200
-    assert health.json()["version"] == "1.16.0"
+    assert health.json()["version"] == "1.17.0"

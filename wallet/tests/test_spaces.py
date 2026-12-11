@@ -15,13 +15,14 @@ def enable_multi(tmp_path, monkeypatch):
     assert spaces.configure_from_options() is True
 
 
-def as_user(client, user_id, name="Alice"):
-    return {
-        "headers": {
-            "X-Remote-User-Id": user_id,
-            "X-Remote-User-Display-Name": name,
-        }
+def as_user(client, user_id, name="Alice", login=None):
+    headers = {
+        "X-Remote-User-Id": user_id,
+        "X-Remote-User-Display-Name": name,
     }
+    if login is not None:
+        headers["X-Remote-User-Name"] = login
+    return {"headers": headers}
 
 
 def test_single_user_mode_unchanged(client, accounts):
@@ -40,7 +41,7 @@ def test_multi_user_requires_header(tmp_path, monkeypatch):
 
     with TestClient(app) as client:
         assert client.get("/api/health").json()["multi_user"] is True
-        assert client.get("/api/accounts").status_code == 403
+        assert client.get("/api/accounts").status_code == 401
         assert client.get("/api/accounts", **as_user(client, "user-a")).status_code == 200
 
 
@@ -119,6 +120,93 @@ def test_reset_lock_clears_all_spaces(tmp_path, monkeypatch):
         for user_id in ("alice", "bob"):
             headers = as_user(client, user_id)["headers"]
             assert client.get("/api/accounts", headers=headers).status_code == 200
+
+
+def test_ingress_user_exposed_without_multi_user(client):
+    headers = {
+        "X-Remote-User-Id": "hass-1",
+        "X-Remote-User-Display-Name": "Camille",
+        "X-Remote-User-Name": "camille",
+    }
+    health = client.get("/api/health", headers=headers).json()
+    assert health["multi_user"] is False
+    assert health["user"] == {
+        "id": "hass-1",
+        "name": "Camille",
+        "login": "camille",
+    }
+    assert "space" not in health
+
+
+def test_direct_login_selects_space(tmp_path, monkeypatch):
+    enable_multi(tmp_path, monkeypatch)
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    with TestClient(app) as client:
+        alice = as_user(client, "alice", "Alice", login="alice")
+        bob = as_user(client, "bob", "Bob", login="bob")
+        for who, password in ((alice, "secret-a"), (bob, "secret-b")):
+            setup = client.post(
+                "/api/auth/setup",
+                json={"password": password, "timeout_minutes": 5},
+                **who,
+            )
+            assert setup.status_code == 200, setup.text
+            client.post(
+                "/api/accounts",
+                json={"name": f"Compte {who['headers']['X-Remote-User-Display-Name']}", "currency": "EUR"},
+                headers={
+                    **who["headers"],
+                    "X-Wallet-Token": setup.json()["token"],
+                },
+            )
+
+        status = client.get("/api/auth/status").json()
+        assert status["requires_username"] is True
+        assert status["unlocked"] is False
+
+        bad = client.post(
+            "/api/auth/unlock",
+            json={"username": "alice", "password": "wrong"},
+        )
+        assert bad.status_code == 401
+
+        unknown = client.post(
+            "/api/auth/unlock",
+            json={"username": "charlie", "password": "secret-a"},
+        )
+        assert unknown.status_code == 401
+        assert unknown.json()["detail"] == "Identifiant inconnu"
+
+        unlocked = client.post(
+            "/api/auth/unlock",
+            json={"username": "Alice", "password": "secret-a"},
+        )
+        assert unlocked.status_code == 200, unlocked.text
+        body = unlocked.json()
+        assert body["user"]["id"] == "alice"
+        token = body["token"]
+        names = [
+            a["name"]
+            for a in client.get(
+                "/api/accounts", headers={"X-Wallet-Token": token}
+            ).json()
+        ]
+        assert names == ["Compte Alice"]
+
+        bob_unlock = client.post(
+            "/api/auth/unlock",
+            json={"username": "bob", "password": "secret-b"},
+        )
+        bob_token = bob_unlock.json()["token"]
+        bob_names = [
+            a["name"]
+            for a in client.get(
+                "/api/accounts", headers={"X-Wallet-Token": bob_token}
+            ).json()
+        ]
+        assert bob_names == ["Compte Bob"]
 
 
 def test_backup_import_export_are_space_scoped(tmp_path, monkeypatch):

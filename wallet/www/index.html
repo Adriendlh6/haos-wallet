@@ -71,7 +71,7 @@
               stroke-linecap="round"
             />
           </svg>
-        </button>
+          </button>
         <button
           class="icon-btn"
           id="btn-settings"
@@ -94,7 +94,7 @@
               />
             </g>
           </svg>
-        </button>
+          </button>
         </div>
       </header>
 
@@ -186,16 +186,16 @@
         <!-- Comptes -->
         <section id="view-accounts" class="view">
           <div id="accounts-overview">
-            <div class="section-head">
-              <div>
-                <h1>Comptes</h1>
+          <div class="section-head">
+            <div>
+              <h1>Comptes</h1>
                 <p class="lede">Créez et suivez vos comptes bancaires.</p>
-              </div>
-              <button class="btn primary" id="btn-new-account" type="button">
-                Nouveau compte
-              </button>
             </div>
-            <div id="accounts-summary" class="summary-strip" hidden></div>
+            <button class="btn primary" id="btn-new-account" type="button">
+              Nouveau compte
+            </button>
+          </div>
+          <div id="accounts-summary" class="summary-strip" hidden></div>
             <div class="sort-bar" id="accounts-sort-bar" hidden>
               <label for="accounts-sort">Trier par</label>
               <select id="accounts-sort">
@@ -205,7 +205,7 @@
                 <option value="amount_asc">Montant (du plus faible)</option>
               </select>
             </div>
-            <div id="accounts-list" class="list"></div>
+          <div id="accounts-list" class="list"></div>
           </div>
 
           <!-- Détail d'un compte -->
@@ -1097,8 +1097,8 @@
                 min="0.01"
                 placeholder="ex. 2000"
               />
-            </label>
-            <div class="form-row">
+        </label>
+        <div class="form-row">
               <label>
                 Mensualité
                 <input
@@ -1717,14 +1717,14 @@
         </div>
 
         <div id="budget-dates" class="form-row" hidden>
-          <label>
+        <label>
             Du
             <input id="budget-start" type="date" />
-          </label>
-          <label>
+        </label>
+        <label>
             Au
             <input id="budget-end" type="date" />
-          </label>
+        </label>
         </div>
 
         <label id="budget-rollover-field" class="check">
@@ -1756,10 +1756,10 @@
         <h2 id="label-dialog-title">Nouvelle étiquette</h2>
         <input type="hidden" id="label-id" />
         <div class="form-row">
-          <label>
+        <label>
             Nom
             <input id="label-name" required maxlength="60" />
-          </label>
+        </label>
           <label>
             Couleur
             <input id="label-color" type="color" value="#6b7280" />
@@ -2330,7 +2330,18 @@
     <div id="lock-screen" class="lock-screen" hidden>
       <form id="lock-form" class="lock-card" autocomplete="off">
         <span class="brand-mark" aria-hidden="true"></span>
-        <h2>HA Finances verrouillé</h2>
+        <h2 id="lock-title">HA Finances verrouillé</h2>
+        <p class="hint" id="lock-greeting" hidden></p>
+        <label id="lock-username-wrap" hidden>
+          Identifiant
+          <input
+            id="lock-username"
+            type="text"
+            maxlength="120"
+            autocomplete="username"
+            spellcheck="false"
+          />
+        </label>
         <label>
           Mot de passe
           <input

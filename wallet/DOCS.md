@@ -110,7 +110,9 @@ Désactivé par défaut : tous les utilisateurs HA partagent la même base.
 Pour l’activer : **Paramètres → Modules complémentaires → HA Finances → Configuration**, cochez **multi_user**, enregistrez et **redémarrez** l’add-on.
 
 - Chaque utilisateur Home Assistant dispose de son propre fichier SQLite (`/data/spaces/<id>/wallet.db`) : comptes, budgets, verrouillage, etc. sont isolés.
-- L’identité vient des en-têtes d’ingress (`X-Remote-User-Id`). En multi-utilisateur, ouvrez HA Finances depuis le panneau Home Assistant (pas via le port direct).
+- L’identité vient des en-têtes d’ingress (`X-Remote-User-Id`, nom / display name). L’accueil affiche **Bonjour, {nom}.** quand l’identité est connue.
+- Accès recommandé : panneau Home Assistant (ingress).  
+- **Port direct `:8099` en multi-utilisateur** : écran Identifiant + mot de passe. L’identifiant est le nom d’utilisateur HA (ou le display name) déjà vu au moins une fois via ingress ; le mot de passe est celui du **verrouillage de cet espace** (à activer une première fois depuis le panneau HA).
 - Au moment de l’activation, le **premier** utilisateur qui ouvre l’application récupère les données déjà présentes (`/data/wallet.db`). Les suivants démarrent un espace vide (catégories par défaut).
 - L’interface affiche « Espace de … » pour confirmer l’espace courant.
 
@@ -133,5 +135,5 @@ L’application écoute sur le port `8099` (ingress HA). Le chemin d’ingress d
 **Accès direct (optionnel)** : dans la fiche de l’add-on → **Réseau**, mappez le port `8099/tcp` (désactivé par défaut) vers un port hôte, par exemple `8099`. Vous pourrez alors ouvrir `http://<IP-HA>:8099` sans passer par le chemin ingress.
 
 - Cet accès **ne passe pas** par l’authentification Home Assistant ni les en-têtes ingress.
-- Avec **multi-utilisateur**, préférez le panneau HA ; le port direct convient surtout à un usage mono-espace (ou local).
+- Avec **multi-utilisateur**, le port direct demande **identifiant HA + mot de passe** de l’espace (voir ci-dessus). Préférez tout de même le panneau HA au quotidien.
 - Si vous ouvrez le port sur le LAN, activez le **verrouillage par mot de passe**.

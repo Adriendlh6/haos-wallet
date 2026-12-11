@@ -12,7 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, Header, HTTPException, Query, Response
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import (
@@ -274,8 +274,12 @@ class NormalizePathMiddleware:
 class SpaceMiddleware:
     """Bind each request to a per-user SQLite database when multi_user is on."""
 
-    # Health stays reachable without an ingress user so HA can probe the add-on.
-    OPEN_WITHOUT_USER = {"/api/health"}
+    # Reachable without an ingress user (HA probe + direct login flow).
+    OPEN_WITHOUT_USER = {
+        "/api/health",
+        "/api/auth/status",
+        "/api/auth/unlock",
+    }
 
     def __init__(self, app: Any) -> None:
         self.app = app
@@ -286,28 +290,28 @@ class SpaceMiddleware:
             return
 
         path = scope.get("path", "").rstrip("/") or "/"
-        space = spaces.parse_user(scope.get("headers", []))
+        headers = scope.get("headers", [])
+        space = spaces.parse_user(headers)
         if space is None:
             if path in self.OPEN_WITHOUT_USER or not path.startswith("/api/"):
                 await self.app(scope, receive, send)
                 return
-            response = JSONResponse(
-                {
-                    "detail": "Utilisateur Home Assistant introuvable. "
-                    "Ouvrez HA Finances depuis le panneau Home Assistant."
-                },
-                status_code=403,
-            )
-            await response(scope, receive, send)
-            return
+            token = spaces.extract_wallet_token(headers)
+            user_id = spaces.touch_direct_session(token or "", auth.MAX_TIMEOUT_MINUTES)
+            if user_id:
+                space = spaces.space_from_user_id(user_id)
+            if space is None:
+                response = JSONResponse(
+                    {
+                        "detail": "Connexion requise. "
+                        "Identifiez-vous ou ouvrez HA Finances depuis Home Assistant."
+                    },
+                    status_code=401,
+                )
+                await response(scope, receive, send)
+                return
 
-        await spaces.ensure_space_ready(space)
-        # Re-bind after ensure_space_ready (it temporarily uses its own tokens).
-        space = spaces.Space(
-            user_id=space.user_id,
-            name=space.name,
-            db_path=spaces.spaces_dir() / space.user_id / "wallet.db",
-        )
+        space = await spaces.ensure_space_ready(space)
         tokens = spaces.set_request_space(space)
         try:
             await self.app(scope, receive, send)
@@ -348,7 +352,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.16.0")
+app = FastAPI(title="HA Finances", version="1.17.0")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -363,17 +367,37 @@ async def on_startup() -> None:
     await auth.apply_reset_option()
 
 
+def _request_headers(request: Request) -> dict[str, str]:
+    return {key.lower(): value for key, value in request.headers.items()}
+
+
+def _attach_user_payload(
+    payload: dict[str, Any], request: Request | None = None
+) -> dict[str, Any]:
+    space = spaces.current_space()
+    if space is not None:
+        payload["space"] = spaces.space_public_dict(space)
+        payload["user"] = spaces.user_public_dict(space)
+        return payload
+    if request is not None:
+        identity = spaces.parse_identity(headers=_request_headers(request))
+        if identity is not None:
+            payload["user"] = {
+                "id": identity["id"],
+                "name": identity["name"],
+                "login": identity["login"],
+            }
+    return payload
+
+
 @app.get("/api/health")
-async def health() -> dict[str, Any]:
+async def health(request: Request) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "status": "ok",
         "version": app.version,
         "multi_user": spaces.multi_user_enabled(),
     }
-    space = spaces.space_public_dict()
-    if space is not None:
-        payload["space"] = space
-    return payload
+    return _attach_user_payload(payload, request)
 
 
 # --------------------------------------------------------------------------- #
@@ -393,6 +417,7 @@ class LockSetup(BaseModel):
 
 class LockUnlock(BaseModel):
     password: str = Field(max_length=200)
+    username: str | None = Field(default=None, max_length=120)
 
 
 class LockSettings(BaseModel):
@@ -423,25 +448,48 @@ async def check_password(conn: Any, password: str) -> None:
 
 @app.get("/api/auth/status")
 async def auth_status(
+    request: Request,
     x_wallet_token: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
+    multi = spaces.multi_user_enabled()
+    space = spaces.current_space()
+    requires_username = multi and space is None
+    if requires_username:
+        payload: dict[str, Any] = {
+            "enabled": True,
+            "unlocked": False,
+            "timeout_minutes": auth.DEFAULT_TIMEOUT_MINUTES,
+            "multi_user": True,
+            "requires_username": True,
+        }
+        return _attach_user_payload(payload, request)
+
     async with db.get_connection() as conn:
         enabled = await auth.is_enabled(conn)
         unlocked = (not enabled) or await auth.validate_session(conn, x_wallet_token)
-        payload: dict[str, Any] = {
+        payload = {
             "enabled": enabled,
             "unlocked": unlocked,
             "timeout_minutes": await auth.get_timeout_minutes(conn),
-            "multi_user": spaces.multi_user_enabled(),
+            "multi_user": multi,
+            "requires_username": False,
         }
-        space = spaces.space_public_dict()
-        if space is not None:
-            payload["space"] = space
-        return payload
+        if multi and unlocked and x_wallet_token and space is not None:
+            spaces.register_direct_session(
+                x_wallet_token,
+                space.user_id,
+                await auth.get_timeout_minutes(conn),
+            )
+        return _attach_user_payload(payload, request)
 
 
 @app.post("/api/auth/setup")
 async def auth_setup(payload: LockSetup) -> dict[str, Any]:
+    if spaces.multi_user_enabled() and spaces.current_space() is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Activez le verrouillage depuis Home Assistant (panneau ingress)",
+        )
     async with db.get_connection() as conn:
         if await auth.is_enabled(conn):
             raise HTTPException(
@@ -449,28 +497,64 @@ async def auth_setup(payload: LockSetup) -> dict[str, Any]:
             )
         await auth.enable(conn, payload.password, payload.timeout_minutes)
         token = await auth.create_session(conn)
-        return {"token": token, "timeout_minutes": payload.timeout_minutes}
+        space = spaces.current_space()
+        if space is not None:
+            spaces.register_direct_session(
+                token, space.user_id, payload.timeout_minutes
+            )
+        result = {"token": token, "timeout_minutes": payload.timeout_minutes}
+        return _attach_user_payload(result)
 
 
 @app.post("/api/auth/unlock")
-async def auth_unlock(payload: LockUnlock) -> dict[str, Any]:
-    async with db.get_connection() as conn:
-        if not await auth.is_enabled(conn):
-            raise HTTPException(
-                status_code=409, detail="Le verrouillage n'est pas activé"
-            )
-        await check_password(conn, payload.password)
-        token = await auth.create_session(conn)
-        return {
-            "token": token,
-            "timeout_minutes": await auth.get_timeout_minutes(conn),
-        }
+async def auth_unlock(request: Request, payload: LockUnlock) -> dict[str, Any]:
+    multi = spaces.multi_user_enabled()
+    space = spaces.current_space()
+    bind_tokens: tuple[Any, Any] | None = None
+
+    if multi and space is None:
+        username = (payload.username or "").strip()
+        if not username:
+            raise HTTPException(status_code=400, detail="Identifiant requis")
+        resolved = spaces.resolve_directory_user(username)
+        if resolved is None:
+            auth.register_failure()
+            raise HTTPException(status_code=401, detail="Identifiant inconnu")
+        space = await spaces.ensure_space_ready(resolved)
+        bind_tokens = spaces.set_request_space(space)
+
+    try:
+        async with db.get_connection() as conn:
+            if not await auth.is_enabled(conn):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Le verrouillage n'est pas activé pour cet espace"
+                    if multi
+                    else "Le verrouillage n'est pas activé",
+                )
+            await check_password(conn, payload.password)
+            token = await auth.create_session(conn)
+            timeout = await auth.get_timeout_minutes(conn)
+            active = spaces.current_space()
+            if active is not None:
+                spaces.register_direct_session(token, active.user_id, timeout)
+            result = {
+                "token": token,
+                "timeout_minutes": timeout,
+            }
+            return _attach_user_payload(result, request)
+    finally:
+        if bind_tokens is not None:
+            spaces.reset_request_space(bind_tokens)
 
 
 @app.post("/api/auth/lock", status_code=204, response_class=Response, response_model=None)
 async def auth_lock(
     x_wallet_token: Annotated[str | None, Header()] = None,
 ) -> Response:
+    spaces.clear_direct_session(x_wallet_token)
+    if spaces.multi_user_enabled() and spaces.current_space() is None:
+        return Response(status_code=204)
     async with db.get_connection() as conn:
         await auth.delete_session(conn, x_wallet_token)
     return Response(status_code=204)
