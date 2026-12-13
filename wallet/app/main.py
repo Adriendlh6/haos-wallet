@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import (
     BaseModel,
@@ -352,7 +352,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.18.7")
+app = FastAPI(title="HA Finances", version="1.18.8")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -5991,10 +5991,19 @@ async def backup_import(payload: BackupImportIn) -> dict[str, Any]:
 
 
 @app.get("/")
-async def index() -> FileResponse:
-    return FileResponse(
-        WWW_DIR / "index.html", headers={"Cache-Control": "no-cache"}
+async def index() -> HTMLResponse:
+    """Serve the UI with a versioned asset URL so HA ingress cannot keep a stale app.js."""
+    html = (WWW_DIR / "index.html").read_text(encoding="utf-8")
+    version = app.version
+    html = html.replace(
+        'href="static/styles.css"',
+        f'href="static/styles.css?v={version}"',
     )
+    html = html.replace(
+        'src="static/app.js"',
+        f'src="static/app.js?v={version}"',
+    )
+    return HTMLResponse(content=html, headers={"Cache-Control": "no-cache"})
 
 
 class RevalidatedStaticFiles(StaticFiles):

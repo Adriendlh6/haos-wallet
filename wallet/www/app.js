@@ -1790,8 +1790,14 @@
     const prevDelta = Number(prev.balance_delta) || 0;
     const prevInflow = Number(prev.inflow) || 0;
     const prevOutflow = Number(prev.outflow) || 0;
-    // Savings are mostly transfers: show versements/retraits instead of empty cash P&L.
-    if (account && account.type === "epargne") {
+    // Savings (and months with only transfers) : versements/retraits instead of empty cash P&L.
+    const cashEmpty =
+      Math.abs(Number(data.income) || 0) < 0.005 &&
+      Math.abs(Number(data.expense) || 0) < 0.005;
+    const hasFlow = inflow > 0.005 || outflow > 0.005;
+    const savingsLayout =
+      (account && account.type === "epargne") || (cashEmpty && hasFlow);
+    if (savingsLayout) {
       $("ad-summary").innerHTML = `
       <div class="summary-item"><span>Versements</span><strong class="income">${money(
         inflow,
