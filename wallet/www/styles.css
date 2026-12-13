@@ -2067,11 +2067,20 @@ body.is-locked .toast {
   display: none !important;
 }
 
+.ad-bulk-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+}
+
 .ad-bulk-count {
   font-size: 0.92rem;
   font-weight: 600;
 }
 
+.ad-bulk-select-actions,
 .ad-bulk-actions {
   display: flex;
   flex-wrap: wrap;

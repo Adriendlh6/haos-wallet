@@ -412,7 +412,17 @@
                 <button class="btn ghost small" id="ad-reset" type="button">Réinitialiser</button>
               </div>
               <div class="ad-bulk-bar" id="ad-bulk-bar" hidden>
-                <span id="ad-bulk-count" class="ad-bulk-count">0 sélectionnée</span>
+                <div class="ad-bulk-top">
+                  <span id="ad-bulk-count" class="ad-bulk-count">0 sélectionnée</span>
+                  <div class="ad-bulk-select-actions">
+                    <button class="btn ghost small" type="button" id="ad-bulk-select-all">
+                      Tout sélectionner
+                    </button>
+                    <button class="btn ghost small" type="button" id="ad-bulk-select-none">
+                      Tout désélectionner
+                    </button>
+                  </div>
+                </div>
                 <div class="ad-bulk-actions">
                   <button class="btn ghost small" type="button" id="ad-bulk-reconcile">
                     Pointer

@@ -1930,6 +1930,19 @@
     renderAccountTransactions();
   }
 
+  function selectAllAccountTransactions() {
+    const txs = state.accountDetail.transactions;
+    if (!txs.length) return;
+    state.accountDetail.selection = new Set(txs.map((tx) => tx.id));
+    updateAccountBulkBar();
+    renderAccountTransactions();
+  }
+
+  function deselectAllAccountTransactions() {
+    if (!state.accountDetail.selection) return;
+    clearAccountSelection();
+  }
+
   function updateAccountBulkBar() {
     const sel = state.accountDetail.selection;
     const bar = $("ad-bulk-bar");
@@ -1943,8 +1956,13 @@
     bar.hidden = false;
     list.classList.add("is-selecting");
     const n = sel.size;
+    const loaded = state.accountDetail.transactions.length;
     $("ad-bulk-count").textContent =
       n <= 1 ? `${n} sélectionnée` : `${n} sélectionnées`;
+    const selectAllBtn = $("ad-bulk-select-all");
+    if (selectAllBtn) {
+      selectAllBtn.disabled = loaded === 0 || n >= loaded;
+    }
   }
 
   function selectedAccountTransactions() {
@@ -4754,6 +4772,12 @@
   }
 
   $("ad-bulk-cancel").addEventListener("click", () => clearAccountSelection());
+  $("ad-bulk-select-all").addEventListener("click", () => {
+    selectAllAccountTransactions();
+  });
+  $("ad-bulk-select-none").addEventListener("click", () => {
+    deselectAllAccountTransactions();
+  });
   $("ad-bulk-reconcile").addEventListener("click", () => {
     bulkSetReconciled(true).catch(reportError);
   });
