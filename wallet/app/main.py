@@ -352,7 +352,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.18.3")
+app = FastAPI(title="HA Finances", version="1.18.4")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -1291,25 +1291,43 @@ async def setup_account_categories(
 async def account_month_totals(
     conn: Any, account_id: int, month: str
 ) -> dict[str, Any]:
-    """Income / expense / net for one account and month (transfers excluded)."""
+    """Month totals for one account.
+
+    Income / expense / net ignore transfers (cash flow). ``transfer_net`` and
+    ``balance_delta`` include every ledger row so the UI can show the real
+    impact on the account balance.
+    """
     start, end = month_bounds(month)
     cursor = await conn.execute(
         """
-        SELECT COALESCE(SUM(CASE WHEN amount > 0 THEN amount END), 0) AS income,
-               COALESCE(SUM(CASE WHEN amount < 0 THEN -amount END), 0) AS expense
+        SELECT
+          COALESCE(
+            SUM(CASE WHEN transfer_id IS NULL AND amount > 0 THEN amount END), 0
+          ) AS income,
+          COALESCE(
+            SUM(CASE WHEN transfer_id IS NULL AND amount < 0 THEN -amount END), 0
+          ) AS expense,
+          COALESCE(
+            SUM(CASE WHEN transfer_id IS NOT NULL THEN amount END), 0
+          ) AS transfer_net,
+          COALESCE(SUM(amount), 0) AS balance_delta
         FROM transactions
-        WHERE account_id = ? AND transfer_id IS NULL
-          AND date >= ? AND date < ?
+        WHERE account_id = ? AND date >= ? AND date < ?
         """,
         (account_id, start, end),
     )
     totals = await cursor.fetchone()
-    income, expense = float(totals["income"]), float(totals["expense"])
+    income = float(totals["income"])
+    expense = float(totals["expense"])
+    transfer_net = float(totals["transfer_net"])
+    balance_delta = float(totals["balance_delta"])
     return {
         "month": month,
         "income": income,
         "expense": expense,
         "net": income - expense,
+        "transfer_net": transfer_net,
+        "balance_delta": balance_delta,
     }
 
 

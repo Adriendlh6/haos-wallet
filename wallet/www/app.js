@@ -1773,7 +1773,17 @@
     if (detail.id !== id) return;
     const account = detailAccount();
     const currency = account ? account.currency : "EUR";
-    const prev = data.previous || { income: 0, expense: 0, net: 0 };
+    const prev = data.previous || {
+      income: 0,
+      expense: 0,
+      net: 0,
+      transfer_net: 0,
+      balance_delta: 0,
+    };
+    const transferNet = Number(data.transfer_net) || 0;
+    const balanceDelta = Number(data.balance_delta) || 0;
+    const prevTransfer = Number(prev.transfer_net) || 0;
+    const prevDelta = Number(prev.balance_delta) || 0;
     $("ad-summary").innerHTML = `
       <div class="summary-item"><span>Revenus</span><strong class="income">${money(
         data.income,
@@ -1790,7 +1800,21 @@
       }">${data.net > 0 ? "+" : ""}${money(
       data.net,
       currency
-    )}</strong>${summaryDeltaHtml(data.net, prev.net, currency)}</div>`;
+    )}</strong>${summaryDeltaHtml(data.net, prev.net, currency)}
+      <small class="muted">Hors virements</small></div>
+      <div class="summary-item"><span>Virements nets</span><strong class="${
+        transferNet < 0 ? "expense" : "income"
+      }">${transferNet > 0 ? "+" : ""}${money(
+      transferNet,
+      currency
+    )}</strong>${summaryDeltaHtml(transferNet, prevTransfer, currency)}</div>
+      <div class="summary-item"><span>Variation du solde</span><strong class="${
+        balanceDelta < 0 ? "expense" : "income"
+      }">${balanceDelta > 0 ? "+" : ""}${money(
+      balanceDelta,
+      currency
+    )}</strong>${summaryDeltaHtml(balanceDelta, prevDelta, currency)}
+      <small class="muted">Dont virements</small></div>`;
   }
 
   async function loadAccountTransactions(reset = true) {

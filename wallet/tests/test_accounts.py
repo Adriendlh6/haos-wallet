@@ -324,11 +324,15 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
     assert data["income"] == 500
     assert data["expense"] == 50
     assert data["net"] == 450
+    assert data["transfer_net"] == 0
+    assert data["balance_delta"] == 450
     assert data["previous"] == {
         "month": "2026-02",
         "income": 0,
         "expense": 0,
         "net": 0,
+        "transfer_net": 0,
+        "balance_delta": 0,
     }
     april = summary(client, main["id"], month="2026-04")
     assert april["expense"] == 99
@@ -337,17 +341,23 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
         "income": 500,
         "expense": 50,
         "net": 450,
+        "transfer_net": 0,
+        "balance_delta": 450,
     }
     assert summary(client, main["id"], month="2026-02") == {
         "month": "2026-02",
         "income": 0,
         "expense": 0,
         "net": 0,
+        "transfer_net": 0,
+        "balance_delta": 0,
         "previous": {
             "month": "2026-01",
             "income": 0,
             "expense": 0,
             "net": 0,
+            "transfer_net": 0,
+            "balance_delta": 0,
         },
     }
 
@@ -365,8 +375,16 @@ def test_account_summary_excludes_transfers(client, accounts):
     )
     post_tx(client, type="expense", account_id=source["id"], amount=10, date="2026-03-04")
 
-    assert summary(client, source["id"], month="2026-03")["expense"] == 10
-    assert summary(client, target["id"], month="2026-03")["income"] == 0
+    source_month = summary(client, source["id"], month="2026-03")
+    assert source_month["expense"] == 10
+    assert source_month["net"] == -10
+    assert source_month["transfer_net"] == -40
+    assert source_month["balance_delta"] == -50
+
+    target_month = summary(client, target["id"], month="2026-03")
+    assert target_month["income"] == 0
+    assert target_month["transfer_net"] == 40
+    assert target_month["balance_delta"] == 40
 
 
 def test_account_summary_works_for_excluded_and_archived_accounts(client):

@@ -57,7 +57,7 @@ Menu *Paramètres* › *Paiements planifiés*. Sur l’accueil, la section **À 
 ## Détails
 
 - Le solde d’un compte = solde initial + somme de toutes ses écritures (virements inclus).
-- Un virement crée deux écritures liées (sortie et entrée). Elles sont exclues des revenus et dépenses du mois. Modifier ou supprimer l’une des deux agit sur les deux.
+- Un virement crée deux écritures liées (sortie et entrée). Elles sont exclues des revenus et dépenses du mois, mais comptées dans **Virements nets** et **Variation du solde** sur la fiche du compte. Modifier ou supprimer l’une des deux agit sur les deux.
 - Supprimer un compte efface ses transactions. Si le compte avait des virements, l’écriture de l’autre compte est conservée comme une recette ou une dépense simple, pour ne pas fausser son solde.
 - Supprimer une catégorie retire la catégorie des transactions concernées. Ses sous-catégories deviennent des catégories principales.
 - Les catégories par défaut sont créées au premier démarrage. Les catégories saisies en texte libre dans les versions 1.0.x sont converties automatiquement.
