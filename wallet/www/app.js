@@ -3284,6 +3284,23 @@
     ]);
   }
 
+  async function forceRefreshTotals(button) {
+    await runBusy(
+      async () => {
+        await refreshAll();
+        showToast("Totaux rafraîchis", "ok");
+      },
+      { button, label: "Rafraîchissement…" }
+    );
+  }
+
+  $("btn-refresh").addEventListener("click", () => {
+    forceRefreshTotals($("btn-refresh")).catch(reportError);
+  });
+  $("btn-settings-refresh").addEventListener("click", () => {
+    forceRefreshTotals($("btn-settings-refresh")).catch(reportError);
+  });
+
   // --------------------------------------------------------------- handlers
 
   function updateStatsBack() {

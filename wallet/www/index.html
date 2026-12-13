@@ -56,6 +56,31 @@
         </div>
         <div class="topbar-actions">
         <button
+          class="icon-btn"
+          id="btn-refresh"
+          type="button"
+          aria-label="Rafraîchir les totaux"
+          title="Rafraîchir les totaux"
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path
+              d="M20 12a8 8 0 1 1-2.2-5.4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+            />
+            <path
+              d="M20 4v5h-5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <button
           class="icon-btn icon-btn-primary"
           id="btn-quick-add"
           type="button"
@@ -2043,6 +2068,16 @@
           </p>
           <button class="btn ghost" id="btn-open-security" type="button">
             Verrouillage <span id="security-state" class="muted"></span> ›
+          </button>
+        </section>
+        <section class="settings-section">
+          <h3>Données</h3>
+          <p class="hint">
+            Recharge comptes, soldes et listes depuis le serveur (utile si un total
+            paraît incorrect).
+          </p>
+          <button class="btn ghost" id="btn-settings-refresh" type="button">
+            Rafraîchir les totaux
           </button>
         </section>
         <section class="settings-section">
