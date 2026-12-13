@@ -5509,7 +5509,12 @@
       selected > 0
         ? `Importer ${selected} ligne${selected > 1 ? "s" : ""}`
         : "Importer";
-    $("csv-dup-actions").hidden = dupTotal === 0;
+    const checkCount = document.querySelectorAll(
+      "#csv-preview-body input.csv-row-check"
+    ).length;
+    $("csv-select-actions").hidden = checkCount === 0;
+    $("btn-csv-dup-check").hidden = dupTotal === 0;
+    $("btn-csv-dup-uncheck").hidden = dupTotal === 0;
   }
 
   function scoreCsvEncoding(text) {
@@ -5819,7 +5824,7 @@
     $("csv-import-file-name").textContent = "Aucun fichier";
     $("csv-import-mapping").hidden = true;
     $("csv-import-summary").hidden = true;
-    $("csv-dup-actions").hidden = true;
+    $("csv-select-actions").hidden = true;
     $("csv-preview-wrap").hidden = true;
     $("csv-preview-body").innerHTML = "";
     $("btn-csv-preview").disabled = true;
@@ -5894,7 +5899,7 @@
     $("csv-map-amount-mode").value = "amount";
     $("csv-preview-wrap").hidden = true;
     $("csv-preview-body").innerHTML = "";
-    $("csv-dup-actions").hidden = true;
+    $("csv-select-actions").hidden = true;
     $("csv-import-mapping").hidden = true;
     $("btn-csv-commit").disabled = true;
     $("btn-csv-commit").textContent = "Importer";
@@ -6000,7 +6005,7 @@
       csvImport.content = "";
       csvImport.previewRows = [];
       $("csv-import-mapping").hidden = true;
-      $("csv-dup-actions").hidden = true;
+      $("csv-select-actions").hidden = true;
       $("btn-csv-preview").disabled = true;
       $("btn-csv-commit").disabled = true;
       $("btn-csv-pick-file").disabled = false;
@@ -6036,22 +6041,27 @@
     }
   });
 
-  $("btn-csv-dup-check").addEventListener("click", () => {
-    document
-      .querySelectorAll("#csv-preview-body input.csv-row-check[data-dup='1']")
-      .forEach((input) => {
-        input.checked = true;
-      });
+  function setCsvRowChecks(selector, checked) {
+    document.querySelectorAll(selector).forEach((input) => {
+      input.checked = checked;
+    });
     updateCsvCommitState();
+  }
+
+  $("btn-csv-check-all").addEventListener("click", () => {
+    setCsvRowChecks("#csv-preview-body input.csv-row-check", true);
+  });
+
+  $("btn-csv-uncheck-all").addEventListener("click", () => {
+    setCsvRowChecks("#csv-preview-body input.csv-row-check", false);
+  });
+
+  $("btn-csv-dup-check").addEventListener("click", () => {
+    setCsvRowChecks("#csv-preview-body input.csv-row-check[data-dup='1']", true);
   });
 
   $("btn-csv-dup-uncheck").addEventListener("click", () => {
-    document
-      .querySelectorAll("#csv-preview-body input.csv-row-check[data-dup='1']")
-      .forEach((input) => {
-        input.checked = false;
-      });
-    updateCsvCommitState();
+    setCsvRowChecks("#csv-preview-body input.csv-row-check[data-dup='1']", false);
   });
 
   $("btn-csv-preview").addEventListener("click", async () => {
