@@ -352,7 +352,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.18.5")
+app = FastAPI(title="HA Finances", version="1.18.6")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -2358,6 +2358,113 @@ async def insert_transfer_destination_leg(
     )
 
 
+async def find_linkable_peer_cash(
+    conn: Any,
+    account_id: int,
+    expected_amount: float,
+    on_date: str,
+    day_slack: int = 1,
+) -> int | None:
+    """Find a non-transfer row on ``account_id`` matching amount near ``on_date``.
+
+    Used when importing a savings CSV as transfers so we reuse the peer account's
+    already-imported bank line instead of creating a duplicate leg.
+    """
+    center = date_type.fromisoformat(on_date)
+    start = (center - timedelta(days=day_slack)).isoformat()
+    end = (center + timedelta(days=day_slack)).isoformat()
+    cursor = await conn.execute(
+        """
+        SELECT id, date, amount FROM transactions
+        WHERE account_id = ?
+          AND transfer_id IS NULL
+          AND date >= ? AND date <= ?
+          AND ABS(amount - ?) < 0.005
+        ORDER BY ABS(julianday(date) - julianday(?)), id
+        LIMIT 1
+        """,
+        (account_id, start, end, expected_amount, on_date),
+    )
+    row = await cursor.fetchone()
+    return int(row["id"]) if row else None
+
+
+async def link_cash_as_transfer_leg(
+    conn: Any,
+    tx_id: int,
+    transfer_id: str,
+    description: str,
+) -> None:
+    await conn.execute(
+        """
+        UPDATE transactions
+        SET transfer_id = ?, category_id = NULL,
+            description = CASE
+              WHEN TRIM(COALESCE(description, '')) = '' THEN ?
+              ELSE description
+            END
+        WHERE id = ?
+        """,
+        (transfer_id, description, tx_id),
+    )
+    await conn.execute(
+        "DELETE FROM transaction_labels WHERE transaction_id = ?", (tx_id,)
+    )
+
+
+async def insert_csv_transfer(
+    conn: Any, payload: TransactionIn, import_account_id: int
+) -> int:
+    """Insert a CSV transfer, linking an existing peer cash row when possible.
+
+    The import account always gets a new leg (the CSV line). The other account
+    reuses a matching cash movement (same signed amount, date ±1 day) when found.
+    """
+    assert payload.type == "transfer" and payload.to_account_id is not None
+    transfer_id = uuid.uuid4().hex
+    description = payload.description.strip()
+    notes = payload.notes.strip()
+    amount = float(payload.amount)
+    source_id = int(payload.account_id)
+    dest_id = int(payload.to_account_id)
+
+    async def ensure_leg(account_id: int, signed_amount: float) -> int:
+        if account_id != import_account_id:
+            existing = await find_linkable_peer_cash(
+                conn, account_id, signed_amount, payload.date
+            )
+            if existing is not None:
+                await link_cash_as_transfer_leg(
+                    conn, existing, transfer_id, description
+                )
+                return existing
+        cursor = await conn.execute(
+            """
+            INSERT INTO transactions
+                (account_id, amount, description, notes, date, transfer_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (account_id, signed_amount, description, notes, payload.date, transfer_id),
+        )
+        return int(cursor.lastrowid)
+
+    source_tx_id = await ensure_leg(source_id, -amount)
+    await ensure_leg(dest_id, amount)
+    # Prefer returning the leg on the imported account for API consistency.
+    if source_id == import_account_id:
+        return source_tx_id
+    cursor = await conn.execute(
+        """
+        SELECT id FROM transactions
+        WHERE transfer_id = ? AND account_id = ?
+        ORDER BY id DESC LIMIT 1
+        """,
+        (transfer_id, import_account_id),
+    )
+    row = await cursor.fetchone()
+    return int(row["id"]) if row else source_tx_id
+
+
 async def insert_transaction(
     conn: Any, payload: TransactionIn, label_ids: list[int]
 ) -> int:
@@ -2988,35 +3095,40 @@ async def csv_import_commit(payload: CsvImportPreviewIn) -> dict[str, Any]:
                         category_id=None,
                         date=row["date"],
                     )
-                elif row.get("cash_type") == "transfer":
+                    label_ids = await validate_transaction_payload(conn, tx_payload)
+                    await insert_csv_transfer(
+                        conn, tx_payload, import_account_id=payload.account_id
+                    )
+                    imported += 1
+                    continue
+                if row.get("cash_type") == "transfer":
                     raise HTTPException(
                         status_code=400,
                         detail=(
                             f"Ligne {index}: choisissez le compte du virement"
                         ),
                     )
-                else:
-                    # Heuristic Vir without peer → plain expense/income.
-                    fallback_type = row.get("cash_type")
-                    if fallback_type not in {"expense", "income"}:
-                        fallback_type = (
-                            "expense"
-                            if row.get("transfer_role") == "out"
-                            else "income"
-                        )
-                    category_id = row.get("category_id")
-                    if category_id is None and row.get("category"):
-                        category_id = await _category_id_by_name(
-                            conn, row["category"], fallback_type
-                        )
-                    tx_payload = TransactionIn(
-                        type=fallback_type,
-                        account_id=payload.account_id,
-                        amount=row["amount"],
-                        description=row["description"] or "",
-                        category_id=category_id,
-                        date=row["date"],
+                # Heuristic Vir without peer → plain expense/income.
+                fallback_type = row.get("cash_type")
+                if fallback_type not in {"expense", "income"}:
+                    fallback_type = (
+                        "expense"
+                        if row.get("transfer_role") == "out"
+                        else "income"
                     )
+                category_id = row.get("category_id")
+                if category_id is None and row.get("category"):
+                    category_id = await _category_id_by_name(
+                        conn, row["category"], fallback_type
+                    )
+                tx_payload = TransactionIn(
+                    type=fallback_type,
+                    account_id=payload.account_id,
+                    amount=row["amount"],
+                    description=row["description"] or "",
+                    category_id=category_id,
+                    date=row["date"],
+                )
             else:
                 # Force-import may re-resolve category for duplicate rows.
                 category_id = row["category_id"]
@@ -3043,6 +3155,47 @@ async def csv_import_commit(payload: CsvImportPreviewIn) -> dict[str, Any]:
         "summary": preview["summary"],
         "rows": preview["rows"],
     }
+
+
+@app.post("/api/maintenance/dedupe-transfer-peers")
+async def dedupe_transfer_peers() -> dict[str, Any]:
+    """Remove cash rows that duplicate an existing transfer leg on the same account.
+
+    Typical case: savings CSV imported as transfers (creating peer legs) while the
+    checking CSV cash lines for the same movements were left in place.
+    """
+    async with db.get_connection() as conn:
+        cursor = await conn.execute(
+            """
+            SELECT id, account_id, date, amount
+            FROM transactions
+            WHERE transfer_id IS NOT NULL
+            ORDER BY id
+            """
+        )
+        legs = [db.row_to_dict(row) for row in await cursor.fetchall()]
+        removed_ids: list[int] = []
+        seen_cash: set[int] = set()
+        for leg in legs:
+            assert leg is not None
+            cash_id = await find_linkable_peer_cash(
+                conn,
+                int(leg["account_id"]),
+                float(leg["amount"]),
+                str(leg["date"]),
+                day_slack=1,
+            )
+            if cash_id is None or cash_id in seen_cash:
+                continue
+            seen_cash.add(cash_id)
+            await conn.execute(
+                "DELETE FROM transaction_labels WHERE transaction_id = ?",
+                (cash_id,),
+            )
+            await conn.execute("DELETE FROM transactions WHERE id = ?", (cash_id,))
+            removed_ids.append(cash_id)
+        await conn.commit()
+    return {"removed": len(removed_ids), "ids": removed_ids}
 
 
 @app.get("/api/transactions/export/csv")

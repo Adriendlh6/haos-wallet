@@ -3300,6 +3300,35 @@
   $("btn-settings-refresh").addEventListener("click", () => {
     forceRefreshTotals($("btn-settings-refresh")).catch(reportError);
   });
+  $("btn-dedupe-transfers").addEventListener("click", () => {
+    if (
+      !confirm(
+        "Supprimer les écritures simples qui doublonnent une jambe de virement déjà liée (même compte, même montant, date proche) ?"
+      )
+    ) {
+      return;
+    }
+    const button = $("btn-dedupe-transfers");
+    runBusy(
+      async () => {
+        const result = await api("api/maintenance/dedupe-transfer-peers", {
+          method: "POST",
+          body: "{}",
+        });
+        await refreshAll();
+        const n = Number(result.removed) || 0;
+        showToast(
+          n
+            ? n > 1
+              ? `${n} doublons de virement supprimés`
+              : "1 doublon de virement supprimé"
+            : "Aucun doublon trouvé",
+          n ? "ok" : undefined
+        );
+      },
+      { button, label: "Réparation…" }
+    ).catch(reportError);
+  });
 
   // --------------------------------------------------------------- handlers
 

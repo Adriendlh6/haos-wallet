@@ -542,3 +542,92 @@ def test_csv_vir_without_peer_preview_and_commit(client, accounts):
     item = listed.json()["items"][0]
     assert item["type"] == "expense"
     assert item["transfer_id"] is None
+
+
+def test_csv_transfer_links_existing_peer_cash(client, accounts):
+    """Importing LEP as transfer must reuse the courant bank line, not double it."""
+    courant = accounts("Courant", initial_balance=0)
+    lep = accounts("LEP", initial_balance=0)
+    cash = client.post(
+        "/api/transactions",
+        json={
+            "type": "expense",
+            "account_id": courant["id"],
+            "amount": 1220,
+            "description": "Virement émis WEB M. DELAHOCHE",
+            "date": "2026-08-08",
+        },
+    )
+    assert cash.status_code == 201, cash.text
+    assert client.get(f"/api/accounts/{courant['id']}").json()["balance"] == -1220
+
+    csv_text = (
+        "Date;Libellé;Montant\n"
+        "08/08/2026;Virement en votre faveur DE M. DELAHOCHE ADRIEN;1220,00\n"
+    )
+    mapping = {"date": "Date", "description": "Libellé", "amount": "Montant"}
+    options = {
+        "delimiter": ";",
+        "decimal": ",",
+        "date_format": "DD/MM/YYYY",
+    }
+    commit = client.post(
+        "/api/transactions/import/csv",
+        json={
+            "content": csv_text,
+            "account_id": lep["id"],
+            "mapping": mapping,
+            "options": options,
+            "default_transfer_account_id": courant["id"],
+            "import_indexes": [1],
+        },
+    )
+    assert commit.status_code == 200, commit.text
+    assert commit.json()["imported"] == 1
+
+    courant_txs = client.get(f"/api/transactions?account_id={courant['id']}").json()
+    assert courant_txs["total"] == 1
+    assert courant_txs["items"][0]["type"] == "transfer"
+    assert courant_txs["items"][0]["amount"] == -1220
+    assert client.get(f"/api/accounts/{courant['id']}").json()["balance"] == -1220
+    assert client.get(f"/api/accounts/{lep['id']}").json()["balance"] == 1220
+
+
+def test_dedupe_transfer_peers_removes_duplicate_cash(client, accounts):
+    courant = accounts("Courant", initial_balance=0)
+    lep = accounts("LEP", initial_balance=0)
+    # Existing cash (from courant CSV) + a full two-leg transfer (LEP import).
+    cash = client.post(
+        "/api/transactions",
+        json={
+            "type": "expense",
+            "account_id": courant["id"],
+            "amount": 1220,
+            "description": "Virement émis WEB",
+            "date": "2026-08-08",
+        },
+    )
+    assert cash.status_code == 201
+    transfer = client.post(
+        "/api/transactions",
+        json={
+            "type": "transfer",
+            "account_id": courant["id"],
+            "to_account_id": lep["id"],
+            "amount": 1220,
+            "description": "Virement en votre faveur",
+            "date": "2026-08-08",
+        },
+    )
+    assert transfer.status_code == 201
+    assert client.get(f"/api/accounts/{courant['id']}").json()["balance"] == -2440
+
+    repaired = client.post("/api/maintenance/dedupe-transfer-peers")
+    assert repaired.status_code == 200, repaired.text
+    assert repaired.json()["removed"] == 1
+    assert client.get(f"/api/accounts/{courant['id']}").json()["balance"] == -1220
+    assert client.get(f"/api/accounts/{lep['id']}").json()["balance"] == 1220
+    assert (
+        client.get(f"/api/transactions?account_id={courant['id']}").json()["total"]
+        == 1
+    )

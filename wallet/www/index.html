@@ -2073,12 +2073,18 @@
         <section class="settings-section">
           <h3>Données</h3>
           <p class="hint">
-            Recharge comptes, soldes et listes depuis le serveur (utile si un total
-            paraît incorrect).
+            Recharge comptes, soldes et listes depuis le serveur. Si un import
+            épargne a doublé des virements déjà présents sur le courant, réparez
+            les doublons.
           </p>
-          <button class="btn ghost" id="btn-settings-refresh" type="button">
-            Rafraîchir les totaux
-          </button>
+          <div class="dialog-actions">
+            <button class="btn ghost" id="btn-settings-refresh" type="button">
+              Rafraîchir les totaux
+            </button>
+            <button class="btn ghost" id="btn-dedupe-transfers" type="button">
+              Réparer les virements en double
+            </button>
+          </div>
         </section>
         <section class="settings-section">
           <h3>Import / Export</h3>
