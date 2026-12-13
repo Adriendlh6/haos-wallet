@@ -57,7 +57,7 @@ Menu *Paramètres* › *Paiements planifiés*. Sur l’accueil, la section **À 
 ## Détails
 
 - Le solde d’un compte = solde initial + somme de toutes ses écritures (virements inclus).
-- Un virement crée deux écritures liées (sortie et entrée). Elles sont exclues des revenus et dépenses du mois, mais comptées dans **Virements nets** et **Variation du solde** sur la fiche du compte. Modifier ou supprimer l’une des deux agit sur les deux.
+- Un virement crée deux écritures liées (sortie et entrée). Elles sont exclues des revenus et dépenses du mois sur un compte courant, mais comptées dans **Virements nets** et **Variation du solde**. Sur un compte **épargne**, le mois affiche **Versements** / **Retraits** / **Variation** (virements inclus). Modifier ou supprimer l’une des deux écritures agit sur les deux.
 - À l’**import CSV** d’un compte épargne en virement, si le compte pair a déjà la même écriture (date proche, montant opposé), elle est **rattachée** au lieu d’être recréée. *Paramètres › Données › Réparer les virements en double* supprime d’éventuels cash encore en doublon.
 - Supprimer un compte efface ses transactions. Si le compte avait des virements, l’écriture de l’autre compte est conservée comme une recette ou une dépense simple, pour ne pas fausser son solde.
 - Supprimer une catégorie retire la catégorie des transactions concernées. Ses sous-catégories deviennent des catégories principales.

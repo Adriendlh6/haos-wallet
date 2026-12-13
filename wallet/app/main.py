@@ -352,7 +352,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.18.6")
+app = FastAPI(title="HA Finances", version="1.18.7")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -1310,6 +1310,12 @@ async def account_month_totals(
           COALESCE(
             SUM(CASE WHEN transfer_id IS NOT NULL THEN amount END), 0
           ) AS transfer_net,
+          COALESCE(
+            SUM(CASE WHEN amount > 0 THEN amount END), 0
+          ) AS inflow,
+          COALESCE(
+            SUM(CASE WHEN amount < 0 THEN -amount END), 0
+          ) AS outflow,
           COALESCE(SUM(amount), 0) AS balance_delta
         FROM transactions
         WHERE account_id = ? AND date >= ? AND date < ?
@@ -1320,6 +1326,8 @@ async def account_month_totals(
     income = float(totals["income"])
     expense = float(totals["expense"])
     transfer_net = float(totals["transfer_net"])
+    inflow = float(totals["inflow"])
+    outflow = float(totals["outflow"])
     balance_delta = float(totals["balance_delta"])
     return {
         "month": month,
@@ -1327,6 +1335,8 @@ async def account_month_totals(
         "expense": expense,
         "net": income - expense,
         "transfer_net": transfer_net,
+        "inflow": inflow,
+        "outflow": outflow,
         "balance_delta": balance_delta,
     }
 

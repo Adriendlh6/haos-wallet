@@ -325,6 +325,8 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
     assert data["expense"] == 50
     assert data["net"] == 450
     assert data["transfer_net"] == 0
+    assert data["inflow"] == 500
+    assert data["outflow"] == 50
     assert data["balance_delta"] == 450
     assert data["previous"] == {
         "month": "2026-02",
@@ -332,6 +334,8 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
         "expense": 0,
         "net": 0,
         "transfer_net": 0,
+        "inflow": 0,
+        "outflow": 0,
         "balance_delta": 0,
     }
     april = summary(client, main["id"], month="2026-04")
@@ -342,6 +346,8 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
         "expense": 50,
         "net": 450,
         "transfer_net": 0,
+        "inflow": 500,
+        "outflow": 50,
         "balance_delta": 450,
     }
     assert summary(client, main["id"], month="2026-02") == {
@@ -350,6 +356,8 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
         "expense": 0,
         "net": 0,
         "transfer_net": 0,
+        "inflow": 0,
+        "outflow": 0,
         "balance_delta": 0,
         "previous": {
             "month": "2026-01",
@@ -357,6 +365,8 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
             "expense": 0,
             "net": 0,
             "transfer_net": 0,
+            "inflow": 0,
+            "outflow": 0,
             "balance_delta": 0,
         },
     }
@@ -384,6 +394,8 @@ def test_account_summary_excludes_transfers(client, accounts):
     target_month = summary(client, target["id"], month="2026-03")
     assert target_month["income"] == 0
     assert target_month["transfer_net"] == 40
+    assert target_month["inflow"] == 40
+    assert target_month["outflow"] == 0
     assert target_month["balance_delta"] == 40
 
 

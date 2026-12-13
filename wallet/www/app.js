@@ -1778,12 +1778,40 @@
       expense: 0,
       net: 0,
       transfer_net: 0,
+      inflow: 0,
+      outflow: 0,
       balance_delta: 0,
     };
     const transferNet = Number(data.transfer_net) || 0;
     const balanceDelta = Number(data.balance_delta) || 0;
+    const inflow = Number(data.inflow) || 0;
+    const outflow = Number(data.outflow) || 0;
     const prevTransfer = Number(prev.transfer_net) || 0;
     const prevDelta = Number(prev.balance_delta) || 0;
+    const prevInflow = Number(prev.inflow) || 0;
+    const prevOutflow = Number(prev.outflow) || 0;
+    // Savings are mostly transfers: show versements/retraits instead of empty cash P&L.
+    if (account && account.type === "epargne") {
+      $("ad-summary").innerHTML = `
+      <div class="summary-item"><span>Versements</span><strong class="income">${money(
+        inflow,
+        currency
+      )}</strong>${summaryDeltaHtml(inflow, prevInflow, currency)}</div>
+      <div class="summary-item"><span>Retraits</span><strong class="expense">${money(
+        outflow,
+        currency
+      )}</strong>${summaryDeltaHtml(outflow, prevOutflow, currency, {
+        invert: true,
+      })}</div>
+      <div class="summary-item"><span>Variation du solde</span><strong class="${
+        balanceDelta < 0 ? "expense" : "income"
+      }">${balanceDelta > 0 ? "+" : ""}${money(
+        balanceDelta,
+        currency
+      )}</strong>${summaryDeltaHtml(balanceDelta, prevDelta, currency)}
+      <small class="muted">Virements inclus</small></div>`;
+      return;
+    }
     $("ad-summary").innerHTML = `
       <div class="summary-item"><span>Revenus</span><strong class="income">${money(
         data.income,
