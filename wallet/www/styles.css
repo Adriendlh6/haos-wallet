@@ -2159,13 +2159,22 @@ body.is-locked .toast {
   max-width: 100%;
 }
 
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   #account-detail .detail-filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
   }
 
   #account-detail .detail-filters #ad-reset {
     grid-column: 1 / -1;
+  }
+
+  #account-detail .summary-strip,
+  .summary-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .summary-item {
+    min-width: 0;
   }
 }
 
