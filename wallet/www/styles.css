@@ -235,6 +235,10 @@ textarea {
   margin-bottom: 1.25rem;
 }
 
+.section-head > * {
+  min-width: 0;
+}
+
 h1,
 h2 {
   margin: 0;
@@ -323,7 +327,7 @@ a.btn {
 
 .item {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.35rem 0.85rem;
   align-items: center;
   padding: 0.7rem 1rem;
@@ -343,18 +347,24 @@ a.btn {
   margin: 0;
   font-size: 1.05rem;
   font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .item-meta {
   margin: 0.15rem 0 0;
   color: var(--muted);
   font-size: 0.9rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .item-amount {
   font-family: var(--display);
   font-size: 1.15rem;
   text-align: right;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
 }
 
 .item .btn.small {
@@ -414,7 +424,7 @@ textarea {
 
 dialog {
   width: min(440px, calc(100% - 2rem));
-  max-width: calc(100vw - 2rem);
+  max-width: min(440px, 100%);
   overflow-x: hidden;
   border: 1px solid var(--line);
   border-radius: 24px;
@@ -586,7 +596,20 @@ dialog form > * {
   }
 
   .item-amount {
-    white-space: nowrap;
+    font-size: 0.95rem;
+    max-width: 40%;
+  }
+
+  .panel {
+    padding: 0.85rem 0.75rem;
+  }
+
+  #ad-add {
+    width: 100%;
+  }
+
+  .detail-actions {
+    width: 100%;
   }
 }
 
@@ -700,9 +723,11 @@ h2 {
 }
 
 .month-nav strong {
-  min-width: 8.5rem;
+  min-width: 0;
+  flex: 1;
   text-align: center;
   font-family: var(--display);
+  overflow-wrap: anywhere;
 }
 
 .month-nav select {
@@ -941,7 +966,7 @@ h2 {
 
 .seg {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.25rem;
   padding: 0.25rem;
   border-radius: 999px;
@@ -1292,7 +1317,7 @@ dialog input[type="color"] {
 
 #settings-dialog {
   width: min(34rem, calc(100% - 1.5rem));
-  max-width: calc(100vw - 1.5rem);
+  max-width: min(34rem, 100%);
   max-height: min(92vh, 56rem);
   overflow: auto;
   overflow-x: hidden;
@@ -1312,7 +1337,7 @@ dialog input[type="color"] {
 
 #csv-import-dialog {
   width: min(40rem, calc(100% - 1rem));
-  max-width: calc(100vw - 1rem);
+  max-width: min(40rem, 100%);
   max-height: min(92vh, 56rem);
   overflow: auto;
   overflow-x: hidden;
@@ -1812,7 +1837,7 @@ body.is-locked .toast {
 
 .loan-terms {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
   gap: 0.55rem 1rem;
   margin: 0 0 0.65rem;
 }
@@ -1877,6 +1902,11 @@ body.is-locked .toast {
   display: none;
 }
 
+#ad-title {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
 #ad-title .dot {
   width: 0.8rem;
   height: 0.8rem;
@@ -1887,11 +1917,13 @@ body.is-locked .toast {
   display: grid;
   gap: 0.2rem;
   margin-bottom: 0.9rem;
+  min-width: 0;
 }
 
 .detail-balance strong {
   font-family: var(--display);
-  font-size: 1.9rem;
+  font-size: clamp(1.35rem, 7vw, 1.9rem);
+  overflow-wrap: anywhere;
 }
 
 .detail-balance strong.expense {
@@ -2082,13 +2114,17 @@ body.is-locked .toast {
 
 /* Transaction : montant + menu ⋯ sur une seule ligne */
 .item.tx-item {
-  grid-template-columns: auto 1fr auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   gap: 0.35rem 0.6rem;
   padding: 0.55rem 0.7rem 0.55rem 0.7rem;
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
   transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.item.tx-item > div:nth-child(2) {
+  min-width: 0;
 }
 
 .item.tx-item.is-selected {
@@ -2850,7 +2886,18 @@ body.is-locked .toast {
 
 /* Account setup wizard */
 .account-setup-wizard {
-  max-width: min(36rem, calc(100vw - 2rem));
+  max-width: min(36rem, 100%);
+}
+
+@media (max-width: 400px) {
+  .seg-option span {
+    padding: 0.45rem 0.2rem;
+    font-size: 0.82rem;
+  }
+
+  dialog {
+    padding: 1rem;
+  }
 }
 
 .wizard-steps {
