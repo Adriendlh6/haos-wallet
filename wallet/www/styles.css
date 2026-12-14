@@ -119,6 +119,8 @@ html,
 body {
   margin: 0;
   min-height: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 body {
@@ -288,7 +290,7 @@ a.btn {
 
 .summary-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 0.75rem;
   margin-bottom: 1rem;
 }
@@ -394,12 +396,15 @@ dialog label {
   gap: 0.4rem;
   color: var(--muted);
   font-size: 0.92rem;
+  min-width: 0;
 }
 
 input,
 select,
 textarea {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 0.7rem 0.8rem;
@@ -409,6 +414,8 @@ textarea {
 
 dialog {
   width: min(440px, calc(100% - 2rem));
+  max-width: calc(100vw - 2rem);
+  overflow-x: hidden;
   border: 1px solid var(--line);
   border-radius: 24px;
   padding: 1.3rem;
@@ -427,10 +434,18 @@ dialog form {
   gap: 0.85rem;
 }
 
+dialog form > * {
+  min-width: 0;
+}
+
 .form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.75rem;
+}
+
+.form-row > * {
+  min-width: 0;
 }
 
 .form-row:has(> #tx-date-field[hidden]) {
@@ -439,6 +454,7 @@ dialog form {
 
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: end;
   gap: 0.5rem;
   margin-top: 0.4rem;
@@ -550,6 +566,23 @@ dialog form {
 
   .form-row {
     grid-template-columns: 1fr;
+  }
+
+  .filters,
+  .detail-filters,
+  .stats-filter-row {
+    grid-template-columns: 1fr;
+  }
+
+  .sort-bar {
+    flex-wrap: wrap;
+    justify-content: stretch;
+  }
+
+  .sort-bar select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .item-amount {
@@ -758,7 +791,7 @@ h2 {
 
 .filters {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 0.75rem;
   align-items: end;
   margin-bottom: 1rem;
@@ -766,6 +799,11 @@ h2 {
   border-radius: var(--radius);
   background: var(--surface);
   border: 1px solid var(--line);
+}
+
+.filters > *,
+.filters label {
+  min-width: 0;
 }
 
 .filters label {
@@ -1119,7 +1157,8 @@ dialog label.check input {
 
 .sort-bar select {
   width: auto;
-  min-width: 12rem;
+  min-width: min(12rem, 100%);
+  max-width: 100%;
   padding: 0.45rem 0.7rem;
 }
 
@@ -1253,8 +1292,10 @@ dialog input[type="color"] {
 
 #settings-dialog {
   width: min(34rem, calc(100% - 1.5rem));
+  max-width: calc(100vw - 1.5rem);
   max-height: min(92vh, 56rem);
   overflow: auto;
+  overflow-x: hidden;
 }
 
 @media (min-width: 720px) {
@@ -1271,8 +1312,10 @@ dialog input[type="color"] {
 
 #csv-import-dialog {
   width: min(40rem, calc(100% - 1rem));
+  max-width: calc(100vw - 1rem);
   max-height: min(92vh, 56rem);
   overflow: auto;
+  overflow-x: hidden;
 }
 
 @media (min-width: 720px) {
@@ -1464,6 +1507,9 @@ dialog input[type="color"] {
 }
 
 .csv-preview-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   max-height: min(40vh, 18rem);
   overflow: auto;
   -webkit-overflow-scrolling: touch;
@@ -1813,7 +1859,7 @@ body.is-locked .toast {
 
 @media (max-width: 520px) {
   .schedule-row {
-    grid-template-columns: 1.1fr 0.9fr 0.9fr 0.9fr;
+    grid-template-columns: 1fr 1fr;
     gap: 0.35rem;
     font-size: 0.84rem;
   }
@@ -1919,7 +1965,7 @@ body.is-locked .toast {
 
 .facts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 0.8rem 1.2rem;
   margin: 0;
 }
@@ -1940,7 +1986,7 @@ body.is-locked .toast {
 }
 
 .detail-filters {
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
 }
 
 /* Panneau unique des transactions d'un compte */
@@ -2238,8 +2284,13 @@ body.is-locked .toast {
 
 .stats-filter-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 0.7rem;
+}
+
+.stats-filter-row > *,
+.stats-filter-row label {
+  min-width: 0;
 }
 
 .stats-filter-row label {
@@ -2504,7 +2555,7 @@ body.is-locked .toast {
 }
 
 .sch-summary {
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
 }
 
 .panel .sch-summary .summary-item {
@@ -2790,7 +2841,7 @@ body.is-locked .toast {
 
 /* Account setup wizard */
 .account-setup-wizard {
-  max-width: 36rem;
+  max-width: min(36rem, calc(100vw - 2rem));
 }
 
 .wizard-steps {
