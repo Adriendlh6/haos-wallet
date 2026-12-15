@@ -352,7 +352,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.18.11")
+app = FastAPI(title="HA Finances", version="1.18.12")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -428,6 +428,16 @@ class LockSettings(BaseModel):
 
 class LockDisable(BaseModel):
     current_password: str = Field(max_length=200)
+
+
+class PreferencesUpdate(BaseModel):
+    period_start_day: Annotated[
+        int,
+        Field(
+            ge=auth.MIN_PERIOD_START_DAY,
+            le=auth.MAX_PERIOD_START_DAY,
+        ),
+    ]
 
 
 async def check_password(conn: Any, password: str) -> None:
@@ -558,6 +568,20 @@ async def auth_lock(
     async with db.get_connection() as conn:
         await auth.delete_session(conn, x_wallet_token)
     return Response(status_code=204)
+
+
+@app.get("/api/preferences")
+async def get_preferences() -> dict[str, Any]:
+    async with db.get_connection() as conn:
+        return {"period_start_day": await auth.get_period_start_day(conn)}
+
+
+@app.put("/api/preferences")
+async def update_preferences(payload: PreferencesUpdate) -> dict[str, Any]:
+    async with db.get_connection() as conn:
+        day = await auth.set_period_start_day(conn, payload.period_start_day)
+        await conn.commit()
+        return {"period_start_day": day}
 
 
 @app.post("/api/auth/settings")
@@ -1289,15 +1313,15 @@ async def setup_account_categories(
 
 
 async def account_month_totals(
-    conn: Any, account_id: int, month: str
+    conn: Any, account_id: int, month: str, start_day: int = 1
 ) -> dict[str, Any]:
-    """Month totals for one account.
+    """Period totals for one account.
 
-    Income / expense / net ignore transfers (cash flow). ``transfer_net`` and
-    ``balance_delta`` include every ledger row so the UI can show the real
-    impact on the account balance.
+    Income / expense / net ignore transfers (cash flow). ``transfer_in`` /
+    ``transfer_out`` / ``transfer_net`` and ``balance_delta`` include every
+    ledger row so the UI can show the real impact on the account balance.
     """
-    start, end = month_bounds(month)
+    start, end = period_bounds(month, start_day)
     cursor = await conn.execute(
         """
         SELECT
@@ -1307,6 +1331,22 @@ async def account_month_totals(
           COALESCE(
             SUM(CASE WHEN transfer_id IS NULL AND amount < 0 THEN -amount END), 0
           ) AS expense,
+          COALESCE(
+            SUM(
+              CASE
+                WHEN transfer_id IS NOT NULL AND amount > 0 THEN amount
+              END
+            ),
+            0
+          ) AS transfer_in,
+          COALESCE(
+            SUM(
+              CASE
+                WHEN transfer_id IS NOT NULL AND amount < 0 THEN -amount
+              END
+            ),
+            0
+          ) AS transfer_out,
           COALESCE(
             SUM(CASE WHEN transfer_id IS NOT NULL THEN amount END), 0
           ) AS transfer_net,
@@ -1325,6 +1365,8 @@ async def account_month_totals(
     totals = await cursor.fetchone()
     income = float(totals["income"])
     expense = float(totals["expense"])
+    transfer_in = float(totals["transfer_in"])
+    transfer_out = float(totals["transfer_out"])
     transfer_net = float(totals["transfer_net"])
     inflow = float(totals["inflow"])
     outflow = float(totals["outflow"])
@@ -1334,6 +1376,8 @@ async def account_month_totals(
         "income": income,
         "expense": expense,
         "net": income - expense,
+        "transfer_in": transfer_in,
+        "transfer_out": transfer_out,
         "transfer_net": transfer_net,
         "inflow": inflow,
         "outflow": outflow,
@@ -1346,19 +1390,20 @@ async def account_summary(
     account_id: int,
     month: str | None = Query(default=None, pattern=MONTH_PATTERN),
 ) -> dict[str, Any]:
-    """Income and expenses of one account for a month (transfers excluded)."""
-    month = month or date_type.today().strftime("%Y-%m")
+    """Income and expenses of one account for a reporting period (transfers excluded)."""
     async with db.get_connection() as conn:
+        start_day = await auth.get_period_start_day(conn)
+        month = month or current_period(start_day)
         cursor = await conn.execute(
             "SELECT id FROM accounts WHERE id = ?", (account_id,)
         )
         if await cursor.fetchone() is None:
             raise HTTPException(status_code=404, detail="Compte introuvable")
-        current = await account_month_totals(conn, account_id, month)
+        current = await account_month_totals(conn, account_id, month, start_day)
         previous = await account_month_totals(
-            conn, account_id, previous_month(month)
+            conn, account_id, previous_month(month), start_day
         )
-        return {**current, "previous": previous}
+        return {**current, "previous": previous, "period_start_day": start_day}
 
 
 ACCOUNT_FORECAST_DAYS = 180
@@ -1379,25 +1424,18 @@ def _spread_amount(
         day += timedelta(days=1)
 
 
-def _scheduled_covers_budget(
-    category_id: int | None, expanded: set[int], restrict: bool
-) -> bool:
-    if not restrict:
-        return True
-    return category_id is not None and category_id in expanded
-
-
 @app.get("/api/accounts/{account_id}/forecast")
 async def account_forecast(account_id: int) -> dict[str, Any]:
-    """6-month balance projection: scheduled payments plus remaining budgets."""
+    """6-month balance projection: scheduled payments plus full budget amounts."""
     today_day = date_type.today()
     today = today_day.isoformat()
     end_day = today_day + timedelta(days=ACCOUNT_FORECAST_DAYS)
     end = end_day.isoformat()
     days = (end_day - today_day).days
-    current_month = today[:7]
 
     async with db.get_connection() as conn:
+        period_day = await auth.get_period_start_day(conn)
+        current_month = current_period(period_day, today_day)
         accounts = await fetch_accounts(conn)
         scope, _currencies, currency = select_scope(accounts, account_id, None)
         account = scope[0]
@@ -1407,8 +1445,6 @@ async def account_forecast(account_id: int) -> dict[str, Any]:
         deltas: dict[str, float] = {}
         incoming = outgoing = 0.0
         count = 0
-        # month -> list of (category_id, amount) for expense occurrences on this account
-        scheduled_expenses: dict[str, list[tuple[int | None, float]]] = {}
 
         cursor = await conn.execute(SCHEDULED_SELECT + " WHERE s.active = 1")
         for row in await cursor.fetchall():
@@ -1433,84 +1469,70 @@ async def account_forecast(account_id: int) -> dict[str, Any]:
                     incoming += net
                 else:
                     outgoing += -net
-                if row["type"] == "expense" and row["account_id"] in ids:
-                    month_key = key[:7]
-                    scheduled_expenses.setdefault(month_key, []).append(
-                        (row["category_id"], amount)
-                    )
 
         budgets_applied: list[dict[str, Any]] = []
         budget_outgoing = 0.0
-        cursor = await conn.execute("SELECT * FROM budgets ORDER BY name COLLATE NOCASE")
-        budget_rows = [
-            row for row in await cursor.fetchall() if row["currency"] == currency
-        ]
-        horizon_months = months_between(current_month, end[:7])
+        if account["type"] == "courant":
+            cursor = await conn.execute(
+                "SELECT * FROM budgets ORDER BY name COLLATE NOCASE"
+            )
+            budget_rows = [
+                row
+                for row in await cursor.fetchall()
+                if row["currency"] == currency
+                and row["account_id"] is not None
+                and int(row["account_id"]) == account_id
+            ]
+            end_period = period_for_date(end_day, period_day)
+            horizon_months = months_between(current_month, end_period)[:6]
 
-        for brow in budget_rows:
-            categories = await fetch_budget_categories(conn, brow["id"])
-            selected_ids = [category["id"] for category in categories]
-            expanded = set(await expand_category_ids(conn, selected_ids))
-            restrict = bool(selected_ids)
+            for brow in budget_rows:
+                envelope = max(0.0, float(brow["amount"]))
+                if envelope <= 0:
+                    continue
 
-            if brow["period_type"] == "custom":
-                if brow["end_date"] < today or brow["start_date"] > end:
+                if brow["period_type"] == "custom":
+                    if brow["end_date"] < today or brow["start_date"] > end:
+                        continue
+                    spread_start = max(
+                        today_day, date_type.fromisoformat(brow["start_date"])
+                    )
+                    spread_end = min(
+                        end_day, date_type.fromisoformat(brow["end_date"])
+                    )
+                    if spread_end < spread_start:
+                        continue
+                    _spread_amount(deltas, -envelope, spread_start, spread_end)
+                    budget_outgoing += envelope
+                    budgets_applied.append(
+                        {
+                            "name": brow["name"],
+                            "month": brow["start_date"][:7],
+                            "amount": round(envelope, 2),
+                        }
+                    )
                     continue
-                computed = await compute_budget(conn, brow, current_month)
-                envelope = max(0.0, float(computed["remaining"]))
-                covered = 0.0
-                for items in scheduled_expenses.values():
-                    for category_id, amount in items:
-                        if _scheduled_covers_budget(category_id, expanded, restrict):
-                            covered += amount
-                residual = max(0.0, envelope - covered)
-                if residual <= 0:
-                    continue
-                spread_start = max(
-                    today_day, date_type.fromisoformat(brow["start_date"])
-                )
-                spread_end = min(end_day, date_type.fromisoformat(brow["end_date"]))
-                if spread_end < spread_start:
-                    continue
-                _spread_amount(deltas, -residual, spread_start, spread_end)
-                budget_outgoing += residual
-                budgets_applied.append(
-                    {
-                        "name": brow["name"],
-                        "month": computed["period_start"][:7],
-                        "amount": round(residual, 2),
-                    }
-                )
-                continue
 
-            for month in horizon_months:
-                if month == current_month:
-                    computed = await compute_budget(conn, brow, month)
-                    envelope = max(0.0, float(computed["remaining"]))
-                else:
-                    envelope = float(brow["amount"])
-                covered = 0.0
-                for category_id, amount in scheduled_expenses.get(month, []):
-                    if _scheduled_covers_budget(category_id, expanded, restrict):
-                        covered += amount
-                residual = max(0.0, envelope - covered)
-                if residual <= 0:
-                    continue
-                month_start = date_type.fromisoformat(month_bounds(month)[0])
-                month_end = date_type.fromisoformat(month_last_day(month))
-                spread_start = max(today_day, month_start)
-                spread_end = min(end_day, month_end)
-                if spread_end < spread_start:
-                    continue
-                _spread_amount(deltas, -residual, spread_start, spread_end)
-                budget_outgoing += residual
-                budgets_applied.append(
-                    {
-                        "name": brow["name"],
-                        "month": month,
-                        "amount": round(residual, 2),
-                    }
-                )
+                for month in horizon_months:
+                    month_start = date_type.fromisoformat(
+                        period_bounds(month, period_day)[0]
+                    )
+                    month_end = date_type.fromisoformat(
+                        period_last_day(month, period_day)
+                    )
+                    spread_start = max(today_day, month_start)
+                    spread_end = min(end_day, month_end)
+                    if spread_end < spread_start:
+                        continue
+                    _spread_amount(deltas, -envelope, spread_start, spread_end)
+                    budget_outgoing += envelope
+                    budgets_applied.append(
+                        {
+                            "name": brow["name"],
+                            "month": month,
+                            "amount": round(envelope, 2),
+                        }
+                    )
 
         series = []
         balance = start_balance
@@ -2264,6 +2286,19 @@ async def get_account_row(conn: Any, account_id: int, detail: str) -> Any:
     if row is None:
         raise HTTPException(status_code=400, detail=detail)
     return row
+
+
+async def validate_budget_account(conn: Any, account_id: int | None) -> int | None:
+    """Budgets may only be linked to a checking (courant) account."""
+    if account_id is None:
+        return None
+    account = await get_account_row(conn, account_id, "Compte introuvable")
+    if account["type"] != "courant":
+        raise HTTPException(
+            status_code=400,
+            detail="Un budget ne peut être lié qu’à un compte courant",
+        )
+    return account_id
 
 
 def ensure_account_open(account: Any, allowed_archived: set[int]) -> None:
@@ -3387,7 +3422,7 @@ MAX_ROLLOVER_MONTHS = 120
 
 
 def month_bounds(month: str) -> tuple[str, str]:
-    """Return (first day, first day of next month) for a ``YYYY-MM`` month."""
+    """Return (first day, first day of next month) for a ``YYYY-MM`` calendar month."""
     year, mon = int(month[:4]), int(month[5:7])
     next_year, next_mon = (year + 1, 1) if mon == 12 else (year, mon + 1)
     return f"{year:04d}-{mon:02d}-01", f"{next_year:04d}-{next_mon:02d}-01"
@@ -3407,6 +3442,44 @@ def month_last_day(month: str) -> str:
     return (first_next - date_type.resolution).isoformat()
 
 
+def clamp_period_start_day(start_day: int) -> int:
+    return max(
+        auth.MIN_PERIOD_START_DAY, min(auth.MAX_PERIOD_START_DAY, int(start_day))
+    )
+
+
+def period_bounds(month: str, start_day: int = 1) -> tuple[str, str]:
+    """Inclusive start and exclusive end for a reporting period key ``YYYY-MM``.
+
+    The period begins on ``start_day`` of that month and ends the day before
+    ``start_day`` of the next month (``start_day=1`` = calendar month).
+    """
+    start_day = clamp_period_start_day(start_day)
+    year, mon = int(month[:4]), int(month[5:7])
+    start = date_type(year, mon, start_day)
+    next_year, next_mon = (year + 1, 1) if mon == 12 else (year, mon + 1)
+    end_exclusive = date_type(next_year, next_mon, start_day)
+    return start.isoformat(), end_exclusive.isoformat()
+
+
+def period_last_day(month: str, start_day: int = 1) -> str:
+    end_exclusive = date_type.fromisoformat(period_bounds(month, start_day)[1])
+    return (end_exclusive - timedelta(days=1)).isoformat()
+
+
+def period_for_date(day: date_type, start_day: int = 1) -> str:
+    """Reporting period key that contains ``day``."""
+    start_day = clamp_period_start_day(start_day)
+    key = f"{day.year:04d}-{day.month:02d}"
+    if day.day >= start_day:
+        return key
+    return previous_month(key)
+
+
+def current_period(start_day: int = 1, today: date_type | None = None) -> str:
+    return period_for_date(today or date_type.today(), start_day)
+
+
 class BudgetIn(BaseModel):
     name: Name120
     amount: float = Field(gt=0)
@@ -3417,6 +3490,7 @@ class BudgetIn(BaseModel):
     start_date: str | None = Field(default=None, pattern=DATE_PATTERN)
     end_date: str | None = Field(default=None, pattern=DATE_PATTERN)
     rollover: bool = False
+    account_id: int | None = None
     category_ids: list[int] = Field(default_factory=list)
 
     @field_validator("start_date", "end_date")
@@ -3465,8 +3539,9 @@ async def budget_spent_by_month(
     end: str,
     category_ids: list[int],
     restrict_categories: bool,
+    account_id: int | None = None,
 ) -> dict[str, float]:
-    """Expenses (transfers excluded) per ``YYYY-MM`` between two inclusive dates."""
+    """Expenses (transfers excluded) per calendar ``YYYY-MM`` between inclusive dates."""
     query = """
         SELECT strftime('%Y-%m', t.date) AS month, SUM(-t.amount) AS total
         FROM transactions t
@@ -3476,6 +3551,9 @@ async def budget_spent_by_month(
           AND t.date >= ? AND t.date <= ?
     """
     params: list[Any] = [currency, start, end]
+    if account_id is not None:
+        query += " AND t.account_id = ?"
+        params.append(account_id)
     if restrict_categories:
         if not category_ids:
             return {}
@@ -3485,6 +3563,40 @@ async def budget_spent_by_month(
     query += " GROUP BY month"
     cursor = await conn.execute(query, params)
     return {row["month"]: float(row["total"]) for row in await cursor.fetchall()}
+
+
+async def budget_spent_in_range(
+    conn: Any,
+    *,
+    currency: str,
+    start: str,
+    end: str,
+    category_ids: list[int],
+    restrict_categories: bool,
+    account_id: int | None = None,
+) -> float:
+    """Total expenses (transfers excluded) on an inclusive date range."""
+    query = """
+        SELECT COALESCE(SUM(-t.amount), 0) AS total
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        WHERE t.transfer_id IS NULL AND t.amount < 0 AND a.currency = ?
+          AND a.excluded = 0
+          AND t.date >= ? AND t.date <= ?
+    """
+    params: list[Any] = [currency, start, end]
+    if account_id is not None:
+        query += " AND t.account_id = ?"
+        params.append(account_id)
+    if restrict_categories:
+        if not category_ids:
+            return 0.0
+        placeholders = ",".join("?" for _ in category_ids)
+        query += f" AND t.category_id IN ({placeholders})"
+        params.extend(category_ids)
+    cursor = await conn.execute(query, params)
+    row = await cursor.fetchone()
+    return float(row["total"] or 0)
 
 
 async def fetch_budget_categories(conn: Any, budget_id: int) -> list[dict[str, Any]]:
@@ -3514,7 +3626,9 @@ def budget_status(spent: float, available: float) -> tuple[float, str]:
     return round(percent, 1), status
 
 
-async def compute_budget(conn: Any, row: Any, month: str) -> dict[str, Any]:
+async def compute_budget(
+    conn: Any, row: Any, month: str, start_day: int = 1
+) -> dict[str, Any]:
     budget = dict(row)
     budget["rollover"] = bool(budget["rollover"])
     categories = await fetch_budget_categories(conn, budget["id"])
@@ -3523,52 +3637,73 @@ async def compute_budget(conn: Any, row: Any, month: str) -> dict[str, Any]:
     restrict = bool(selected_ids)
     amount = float(budget["amount"])
     carry_in = 0.0
+    account_id = budget.get("account_id")
+    if account_id is not None:
+        account_id = int(account_id)
+    account_name = None
+    if account_id is not None:
+        cursor = await conn.execute(
+            "SELECT name FROM accounts WHERE id = ?", (account_id,)
+        )
+        account_row = await cursor.fetchone()
+        account_name = account_row["name"] if account_row else None
 
     if budget["period_type"] == "custom":
-        spent_map = await budget_spent_by_month(
+        spent = await budget_spent_in_range(
             conn,
             currency=budget["currency"],
             start=budget["start_date"],
             end=budget["end_date"],
             category_ids=expanded,
             restrict_categories=restrict,
+            account_id=account_id,
         )
-        spent = sum(spent_map.values())
         period_start, period_end = budget["start_date"], budget["end_date"]
     else:
-        period_start = month_bounds(month)[0]
-        period_end = month_last_day(month)
+        period_start = period_bounds(month, start_day)[0]
+        period_end = period_last_day(month, start_day)
         first_month = (budget["created_at"] or "")[:7] or month
         if budget["rollover"] and first_month < month:
-            # Walk back at most MAX_ROLLOVER_MONTHS months.
+            # Walk back at most MAX_ROLLOVER_MONTHS periods.
             months: list[str] = []
             cursor_month = month
             while cursor_month > first_month and len(months) < MAX_ROLLOVER_MONTHS:
                 cursor_month = previous_month(cursor_month)
                 months.append(cursor_month)
             months.reverse()
-            history = await budget_spent_by_month(
-                conn,
-                currency=budget["currency"],
-                start=month_bounds(months[0])[0],
-                end=month_last_day(month),
-                category_ids=expanded,
-                restrict_categories=restrict,
-            )
             for past_month in months:
+                past_start = period_bounds(past_month, start_day)[0]
+                past_end = period_last_day(past_month, start_day)
+                spent_then = await budget_spent_in_range(
+                    conn,
+                    currency=budget["currency"],
+                    start=past_start,
+                    end=past_end,
+                    category_ids=expanded,
+                    restrict_categories=restrict,
+                    account_id=account_id,
+                )
                 available_then = amount + carry_in
-                carry_in = max(0.0, available_then - history.get(past_month, 0.0))
-            spent = history.get(month, 0.0)
-        else:
-            spent_map = await budget_spent_by_month(
+                carry_in = max(0.0, available_then - spent_then)
+            spent = await budget_spent_in_range(
                 conn,
                 currency=budget["currency"],
                 start=period_start,
                 end=period_end,
                 category_ids=expanded,
                 restrict_categories=restrict,
+                account_id=account_id,
             )
-            spent = spent_map.get(month, 0.0)
+        else:
+            spent = await budget_spent_in_range(
+                conn,
+                currency=budget["currency"],
+                start=period_start,
+                end=period_end,
+                category_ids=expanded,
+                restrict_categories=restrict,
+                account_id=account_id,
+            )
 
     available = amount + carry_in
     percent, status = budget_status(spent, available)
@@ -3581,6 +3716,8 @@ async def compute_budget(conn: Any, row: Any, month: str) -> dict[str, Any]:
         "start_date": budget["start_date"],
         "end_date": budget["end_date"],
         "rollover": budget["rollover"],
+        "account_id": account_id,
+        "account_name": account_name,
         "categories": categories,
         "category_ids": selected_ids,
         "month": month,
@@ -3596,19 +3733,27 @@ async def compute_budget(conn: Any, row: Any, month: str) -> dict[str, Any]:
     }
 
 
-def budget_overlaps_month(row: Any, month: str) -> bool:
+def budget_overlaps_month(row: Any, month: str, start_day: int = 1) -> bool:
     if row["period_type"] == "monthly":
         return True
-    first, first_next = month_bounds(month)
+    first, first_next = period_bounds(month, start_day)
     return row["start_date"] < first_next and row["end_date"] >= first
 
 
-async def compute_budgets(conn: Any, month: str) -> list[dict[str, Any]]:
+async def compute_budgets(
+    conn: Any, month: str, start_day: int | None = None
+) -> list[dict[str, Any]]:
+    if start_day is None:
+        start_day = await auth.get_period_start_day(conn)
     cursor = await conn.execute(
         "SELECT * FROM budgets ORDER BY name COLLATE NOCASE ASC"
     )
-    rows = [row for row in await cursor.fetchall() if budget_overlaps_month(row, month)]
-    return [await compute_budget(conn, row, month) for row in rows]
+    rows = [
+        row
+        for row in await cursor.fetchall()
+        if budget_overlaps_month(row, month, start_day)
+    ]
+    return [await compute_budget(conn, row, month, start_day) for row in rows]
 
 
 async def validate_budget_categories(conn: Any, category_ids: list[int]) -> list[int]:
@@ -3643,21 +3788,26 @@ async def save_budget_categories(
         )
 
 
-async def fetch_budget_view(conn: Any, budget_id: int, month: str) -> dict[str, Any]:
+async def fetch_budget_view(
+    conn: Any, budget_id: int, month: str, start_day: int | None = None
+) -> dict[str, Any]:
+    if start_day is None:
+        start_day = await auth.get_period_start_day(conn)
     cursor = await conn.execute("SELECT * FROM budgets WHERE id = ?", (budget_id,))
     row = await cursor.fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Budget introuvable")
-    return await compute_budget(conn, row, month)
+    return await compute_budget(conn, row, month, start_day)
 
 
 @app.get("/api/budgets")
 async def list_budgets(
     month: str | None = Query(default=None, pattern=MONTH_PATTERN),
 ) -> list[dict[str, Any]]:
-    month = month or date_type.today().strftime("%Y-%m")
     async with db.get_connection() as conn:
-        return await compute_budgets(conn, month)
+        start_day = await auth.get_period_start_day(conn)
+        month = month or current_period(start_day)
+        return await compute_budgets(conn, month, start_day)
 
 
 @app.post("/api/budgets", status_code=201)
@@ -3665,15 +3815,18 @@ async def create_budget(
     payload: BudgetIn,
     month: str | None = Query(default=None, pattern=MONTH_PATTERN),
 ) -> dict[str, Any]:
-    month = month or date_type.today().strftime("%Y-%m")
     async with db.get_connection() as conn:
+        start_day = await auth.get_period_start_day(conn)
+        month = month or current_period(start_day)
         category_ids = await validate_budget_categories(conn, payload.category_ids)
+        account_id = await validate_budget_account(conn, payload.account_id)
         try:
             cursor = await conn.execute(
                 """
                 INSERT INTO budgets
-                    (name, amount, currency, period_type, start_date, end_date, rollover)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (name, amount, currency, period_type, start_date, end_date,
+                     rollover, account_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     payload.name,
@@ -3683,6 +3836,7 @@ async def create_budget(
                     payload.start_date,
                     payload.end_date,
                     int(payload.rollover),
+                    account_id,
                 ),
             )
         except sqlite3.IntegrityError as exc:
@@ -3692,7 +3846,7 @@ async def create_budget(
         budget_id = cursor.lastrowid
         await save_budget_categories(conn, budget_id, category_ids)
         await conn.commit()
-        return await fetch_budget_view(conn, budget_id, month)
+        return await fetch_budget_view(conn, budget_id, month, start_day)
 
 
 @app.get("/api/budgets/{budget_id}")
@@ -3700,9 +3854,10 @@ async def get_budget(
     budget_id: int,
     month: str | None = Query(default=None, pattern=MONTH_PATTERN),
 ) -> dict[str, Any]:
-    month = month or date_type.today().strftime("%Y-%m")
     async with db.get_connection() as conn:
-        return await fetch_budget_view(conn, budget_id, month)
+        start_day = await auth.get_period_start_day(conn)
+        month = month or current_period(start_day)
+        return await fetch_budget_view(conn, budget_id, month, start_day)
 
 
 @app.put("/api/budgets/{budget_id}")
@@ -3711,18 +3866,20 @@ async def update_budget(
     payload: BudgetIn,
     month: str | None = Query(default=None, pattern=MONTH_PATTERN),
 ) -> dict[str, Any]:
-    month = month or date_type.today().strftime("%Y-%m")
     async with db.get_connection() as conn:
+        start_day = await auth.get_period_start_day(conn)
+        month = month or current_period(start_day)
         cursor = await conn.execute("SELECT id FROM budgets WHERE id = ?", (budget_id,))
         if await cursor.fetchone() is None:
             raise HTTPException(status_code=404, detail="Budget introuvable")
         category_ids = await validate_budget_categories(conn, payload.category_ids)
+        account_id = await validate_budget_account(conn, payload.account_id)
         try:
             await conn.execute(
                 """
                 UPDATE budgets
                 SET name = ?, amount = ?, currency = ?, period_type = ?,
-                    start_date = ?, end_date = ?, rollover = ?
+                    start_date = ?, end_date = ?, rollover = ?, account_id = ?
                 WHERE id = ?
                 """,
                 (
@@ -3733,6 +3890,7 @@ async def update_budget(
                     payload.start_date,
                     payload.end_date,
                     int(payload.rollover),
+                    account_id,
                     budget_id,
                 ),
             )
@@ -3742,7 +3900,7 @@ async def update_budget(
             ) from exc
         await save_budget_categories(conn, budget_id, category_ids)
         await conn.commit()
-        return await fetch_budget_view(conn, budget_id, month)
+        return await fetch_budget_view(conn, budget_id, month, start_day)
 
 
 @app.delete(
@@ -3770,11 +3928,12 @@ async def dashboard(
     month: str | None = Query(default=None, pattern=MONTH_PATTERN),
     currency: str | None = Query(default=None, max_length=8),
 ) -> dict[str, Any]:
-    if month is None:
-        month = date_type.today().strftime("%Y-%m")
-    start, end = month_bounds(month)
-
     async with db.get_connection() as conn:
+        start_day = await auth.get_period_start_day(conn)
+        if month is None:
+            month = current_period(start_day)
+        start, end = period_bounds(month, start_day)
+
         accounts = await fetch_accounts(conn)
 
         # Closed accounts are hidden everywhere; accounts flagged "hors analyse"
@@ -3855,7 +4014,7 @@ async def dashboard(
             date_to=None,
         )
 
-        month_budgets = await compute_budgets(conn, month)
+        month_budgets = await compute_budgets(conn, month, start_day)
         goals = await list_shaped_goals(conn)
         debts = await list_shaped_debts(conn)
 
@@ -3888,6 +4047,9 @@ async def dashboard(
             "items": debts[:4],
         },
         "month": month,
+        "period_start_day": start_day,
+        "period_start": start,
+        "period_end": period_last_day(month, start_day),
         "currency": currency,
         "currencies": sorted(balances),
         "balances": [
@@ -4052,10 +4214,14 @@ async def stats(
         if date_from:
             start_day = date_type.fromisoformat(date_from)
         else:
-            first_month = end_day.strftime("%Y-%m")
+            async with db.get_connection() as pref_conn:
+                period_day = await auth.get_period_start_day(pref_conn)
+            first_month = current_period(period_day, end_day)
             for _ in range(STATS_DEFAULT_MONTHS - 1):
                 first_month = previous_month(first_month)
-            start_day = date_type.fromisoformat(f"{first_month}-01")
+            start_day = date_type.fromisoformat(
+                period_bounds(first_month, period_day)[0]
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Date invalide") from exc
     if start_day > end_day:
@@ -4221,6 +4387,39 @@ class ScheduledMatch(BaseModel):
     """Attach an existing transaction to the next scheduled occurrence."""
 
     transaction_id: int
+
+
+class ScheduledRestore(BaseModel):
+    """Create the missing transaction for a past occurrence skipped by mistake."""
+
+    due_date: str = Field(pattern=DATE_PATTERN)
+    date: str | None = Field(default=None, pattern=DATE_PATTERN)
+    amount: float | None = Field(default=None, gt=0)
+
+    @field_validator("due_date", "date")
+    @classmethod
+    def _valid_restore_dates(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                date_type.fromisoformat(value)
+            except ValueError as exc:
+                raise ValueError("Date invalide") from exc
+        return value
+
+
+class ScheduledUnskip(BaseModel):
+    """Roll back a mistaken skip so the due date becomes the next occurrence again."""
+
+    due_date: str = Field(pattern=DATE_PATTERN)
+
+    @field_validator("due_date")
+    @classmethod
+    def _valid_unskip_date(cls, value: str) -> str:
+        try:
+            date_type.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("Date invalide") from exc
+        return value
 
 
 def add_months(day: date_type, months: int) -> date_type:
@@ -4452,6 +4651,7 @@ async def scheduled_occurrences(
                         "to_account_id": row["to_account_id"],
                         "to_account_name": row["to_account_name"],
                         "currency": row["account_currency"],
+                        "category_id": row["category_id"],
                         "category_name": row["category_name"],
                         "category_color": row["category_color"],
                     }
@@ -4603,6 +4803,95 @@ async def create_scheduled(payload: ScheduledIn) -> dict[str, Any]:
 async def get_scheduled(scheduled_id: int) -> dict[str, Any]:
     async with db.get_connection() as conn:
         return await fetch_scheduled(conn, scheduled_id)
+
+
+@app.get("/api/scheduled/{scheduled_id}/history")
+async def scheduled_history(scheduled_id: int) -> dict[str, Any]:
+    """Past occurrences with linked transactions (confirmed vs skipped)."""
+    async with db.get_connection() as conn:
+        cursor = await conn.execute(
+            "SELECT * FROM scheduled_payments WHERE id = ?", (scheduled_id,)
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Paiement planifié introuvable")
+
+        payment = await fetch_scheduled(conn, scheduled_id)
+        planned_amount = float(row["amount"])
+        done = int(row["occurrences_done"] or 0)
+        planned_dates: list[str] = []
+        for index in range(done):
+            day = occurrence_date(row, index)
+            if day is not None:
+                planned_dates.append(day.isoformat())
+
+        cursor = await conn.execute(
+            TRANSACTION_SELECT
+            + " WHERE t.scheduled_payment_id = ? ORDER BY t.date ASC, t.id ASC",
+            (scheduled_id,),
+        )
+        linked = [shape_transaction(tx_row) for tx_row in await cursor.fetchall()]
+        # Match each linked tx to the nearest unused planned date (tx-first so a
+        # later confirm after a skip lands on the right slot).
+        unused_dates = list(planned_dates)
+        items: list[dict[str, Any]] = []
+
+        for tx in linked:
+            tx_day = date_type.fromisoformat(str(tx["date"]))
+            due_date: str | None = None
+            if unused_dates:
+                best_i = 0
+                best_dist = abs(
+                    (date_type.fromisoformat(unused_dates[0]) - tx_day).days
+                )
+                for i, planned_iso in enumerate(unused_dates[1:], start=1):
+                    dist = abs(
+                        (date_type.fromisoformat(planned_iso) - tx_day).days
+                    )
+                    if dist < best_dist:
+                        best_dist = dist
+                        best_i = i
+                due_date = unused_dates.pop(best_i)
+            items.append(
+                {
+                    "date": due_date or str(tx["date"]),
+                    "due_date": due_date or str(tx["date"]),
+                    "operation_date": str(tx["date"]),
+                    "amount": abs(float(tx["amount"])),
+                    "status": "confirmed",
+                    "transaction_id": tx["id"],
+                }
+            )
+
+        for planned_iso in unused_dates:
+            items.append(
+                {
+                    "date": planned_iso,
+                    "due_date": planned_iso,
+                    "operation_date": None,
+                    "amount": planned_amount,
+                    "status": "skipped",
+                    "transaction_id": None,
+                }
+            )
+
+        items.sort(
+            key=lambda entry: (entry["due_date"], entry["transaction_id"] or 0)
+        )
+        total = round(
+            sum(
+                float(entry["amount"])
+                for entry in items
+                if entry["status"] == "confirmed"
+            ),
+            2,
+        )
+        return {
+            "payment": payment,
+            "items": items,
+            "total": total,
+            "currency": payment.get("account_currency") or "EUR",
+        }
 
 
 @app.put("/api/scheduled/{scheduled_id}")
@@ -4826,6 +5115,192 @@ async def skip_scheduled(scheduled_id: int) -> dict[str, Any]:
             WHERE id = ?
             """,
             (scheduled_id,),
+        )
+        await conn.commit()
+        return await fetch_scheduled(conn, scheduled_id)
+
+
+@app.post("/api/scheduled/{scheduled_id}/restore")
+async def restore_scheduled(
+    scheduled_id: int, payload: ScheduledRestore
+) -> dict[str, Any]:
+    """Confirm a past skipped occurrence without advancing the counter again."""
+    async with db.get_connection() as conn:
+        cursor = await conn.execute(
+            "SELECT * FROM scheduled_payments WHERE id = ?", (scheduled_id,)
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Paiement planifié introuvable")
+
+        done = int(row["occurrences_done"] or 0)
+        planned_dates: list[str] = []
+        for index in range(done):
+            day = occurrence_date(row, index)
+            if day is not None:
+                planned_dates.append(day.isoformat())
+        if payload.due_date not in planned_dates:
+            raise HTTPException(
+                status_code=400,
+                detail="Cette échéance n’appartient pas à l’historique du paiement",
+            )
+
+        cursor = await conn.execute(
+            TRANSACTION_SELECT
+            + " WHERE t.scheduled_payment_id = ? ORDER BY t.date ASC, t.id ASC",
+            (scheduled_id,),
+        )
+        linked = [shape_transaction(tx_row) for tx_row in await cursor.fetchall()]
+        unused_dates = list(planned_dates)
+        for tx in linked:
+            tx_day = date_type.fromisoformat(str(tx["date"]))
+            if not unused_dates:
+                break
+            best_i = 0
+            best_dist = abs(
+                (date_type.fromisoformat(unused_dates[0]) - tx_day).days
+            )
+            for i, planned_iso in enumerate(unused_dates[1:], start=1):
+                dist = abs(
+                    (date_type.fromisoformat(planned_iso) - tx_day).days
+                )
+                if dist < best_dist:
+                    best_dist = dist
+                    best_i = i
+            unused_dates.pop(best_i)
+        if payload.due_date not in unused_dates:
+            raise HTTPException(
+                status_code=400,
+                detail="Cette échéance est déjà confirmée",
+            )
+
+        op_date = payload.date or payload.due_date
+        debt_id = row["debt_id"]
+        if debt_id:
+            debt = await fetch_debt(conn, int(debt_id))
+            pay_account = debt.get("payment_account_id") or row["account_id"]
+            debt_payload = debt_payment_from_next(
+                debt.get("next_payment"),
+                date=op_date,
+                amount_override=payload.amount,
+                payment_account_id=pay_account,
+                note=row["name"] or "",
+            )
+            result = await apply_debt_payment(conn, int(debt_id), debt_payload)
+            link_tx_id = result["expense_tx_id"] or result["tx_id"]
+            if link_tx_id is not None:
+                await conn.execute(
+                    "UPDATE transactions SET scheduled_payment_id = ? WHERE id = ?",
+                    (scheduled_id, link_tx_id),
+                )
+            await conn.commit()
+            response: dict[str, Any] = {
+                "scheduled": await fetch_scheduled(conn, scheduled_id),
+                "debt": await fetch_debt(conn, int(debt_id)),
+                "payment": result["payment"],
+                "debt_repayment": True,
+            }
+            if link_tx_id is not None:
+                response["transaction"] = await fetch_transaction(conn, link_tx_id)
+            return response
+
+        tx_payload = TransactionIn(
+            type=row["type"],
+            account_id=row["account_id"],
+            to_account_id=row["to_account_id"],
+            amount=payload.amount if payload.amount is not None else row["amount"],
+            description=row["name"],
+            category_id=row["category_id"],
+            label_ids=await scheduled_label_ids(conn, scheduled_id),
+            date=op_date,
+        )
+        label_ids = await validate_transaction_payload(conn, tx_payload)
+        tx_id = await insert_transaction(conn, tx_payload, label_ids)
+        await conn.execute(
+            "UPDATE transactions SET scheduled_payment_id = ? WHERE id = ?",
+            (scheduled_id, tx_id),
+        )
+        await conn.commit()
+        return {
+            "transaction": await fetch_transaction(conn, tx_id),
+            "scheduled": await fetch_scheduled(conn, scheduled_id),
+            "debt_repayment": False,
+        }
+
+
+@app.post("/api/scheduled/{scheduled_id}/unskip")
+async def unskip_scheduled(
+    scheduled_id: int, payload: ScheduledUnskip
+) -> dict[str, Any]:
+    """Undo a skip (and later trailing skips) so due_date is the next occurrence."""
+    async with db.get_connection() as conn:
+        cursor = await conn.execute(
+            "SELECT * FROM scheduled_payments WHERE id = ?", (scheduled_id,)
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Paiement planifié introuvable")
+
+        done = int(row["occurrences_done"] or 0)
+        planned: list[tuple[int, str]] = []
+        for index in range(done):
+            day = occurrence_date(row, index)
+            if day is not None:
+                planned.append((index, day.isoformat()))
+        target = next(
+            (entry for entry in planned if entry[1] == payload.due_date), None
+        )
+        if target is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Cette échéance n’appartient pas à l’historique du paiement",
+            )
+        target_index, _ = target
+
+        planned_dates = [date for _, date in planned]
+        cursor = await conn.execute(
+            TRANSACTION_SELECT
+            + " WHERE t.scheduled_payment_id = ? ORDER BY t.date ASC, t.id ASC",
+            (scheduled_id,),
+        )
+        linked = [shape_transaction(tx_row) for tx_row in await cursor.fetchall()]
+        unused_dates = list(planned_dates)
+        for tx in linked:
+            tx_day = date_type.fromisoformat(str(tx["date"]))
+            if not unused_dates:
+                break
+            best_i = 0
+            best_dist = abs(
+                (date_type.fromisoformat(unused_dates[0]) - tx_day).days
+            )
+            for i, planned_iso in enumerate(unused_dates[1:], start=1):
+                dist = abs(
+                    (date_type.fromisoformat(planned_iso) - tx_day).days
+                )
+                if dist < best_dist:
+                    best_dist = dist
+                    best_i = i
+            unused_dates.pop(best_i)
+        skipped = set(unused_dates)
+        if payload.due_date not in skipped:
+            raise HTTPException(
+                status_code=400,
+                detail="Cette échéance est déjà confirmée",
+            )
+        later = [date for idx, date in planned if idx >= target_index]
+        if any(date not in skipped for date in later):
+            raise HTTPException(
+                status_code=400,
+                detail="Impossible de reprogrammer : une échéance ultérieure est déjà confirmée",
+            )
+
+        await conn.execute(
+            """
+            UPDATE scheduled_payments
+            SET occurrences_done = ?, updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (target_index, scheduled_id),
         )
         await conn.commit()
         return await fetch_scheduled(conn, scheduled_id)

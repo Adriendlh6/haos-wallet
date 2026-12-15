@@ -604,10 +604,6 @@ dialog form > * {
     padding: 0.85rem 0.75rem;
   }
 
-  #ad-add {
-    width: 100%;
-  }
-
   .detail-actions {
     width: 100%;
   }
@@ -1293,7 +1289,7 @@ dialog input[type="color"] {
   height: 2.6rem;
   border: 1px solid var(--line);
   border-radius: 50%;
-  background: rgba(255, 252, 246, 0.7);
+  background: var(--overlay);
   color: var(--muted);
   cursor: pointer;
   transition: color 0.2s ease, background 0.2s ease;
@@ -1301,7 +1297,7 @@ dialog input[type="color"] {
 
 .icon-btn:hover {
   color: var(--ink);
-  background: var(--overlay);
+  background: var(--overlay-strong);
 }
 
 .topbar .brand {
@@ -1813,6 +1809,73 @@ body.is-locked .toast {
   padding-bottom: 0;
 }
 
+#account-budgets-dialog {
+  width: min(480px, calc(100% - 2rem));
+  max-width: min(480px, 100%);
+}
+
+.account-budgets-panel {
+  display: grid;
+  gap: 0.85rem;
+}
+
+#account-scheduled-dialog {
+  width: min(480px, calc(100% - 2rem));
+  max-width: min(480px, 100%);
+}
+
+.account-scheduled-panel {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.account-scheduled-list {
+  display: grid;
+  gap: 0.75rem;
+  max-height: min(60vh, 28rem);
+  overflow-y: auto;
+  margin: 0;
+}
+
+.account-scheduled-list .item {
+  margin: 0;
+}
+
+#account-forecast-dialog {
+  width: min(40rem, calc(100% - 1.5rem));
+  max-width: min(40rem, 100%);
+  max-height: min(92vh, 56rem);
+  overflow: auto;
+  overflow-x: hidden;
+}
+
+@media (min-width: 720px) {
+  #account-forecast-dialog {
+    width: min(48rem, calc(100% - 2.5rem));
+  }
+}
+
+.account-forecast-panel {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.account-forecast-panel #af-subtitle {
+  margin: 0;
+}
+
+.account-budgets-list {
+  display: grid;
+  gap: 0.75rem;
+  max-height: min(60vh, 28rem);
+  overflow-y: auto;
+  margin: 0;
+}
+
+.account-budgets-list .budget-card {
+  margin: 0;
+}
+
 #account-loan-fields {
   display: grid;
   gap: 0.75rem;
@@ -1993,6 +2056,71 @@ body.is-locked .toast {
   margin: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+#scheduled-detail-dialog {
+  width: min(36rem, calc(100% - 2rem));
+  max-width: min(36rem, 100%);
+  max-height: min(92vh, 56rem);
+  overflow: auto;
+}
+
+.sch-detail-history {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.sch-detail-history .schedule-row {
+  grid-template-columns: 1fr 1fr 0.9fr 0.85fr auto;
+  align-items: center;
+}
+
+@media (max-width: 520px) {
+  .sch-detail-history .schedule-row {
+    grid-template-columns: 1fr 1fr auto;
+  }
+}
+
+.sch-detail-history .sch-detail-status {
+  display: flex;
+  align-items: center;
+}
+
+.sch-detail-history .sch-status-confirmed {
+  color: var(--income, #0f6b56);
+}
+
+.sch-detail-history .sch-status-skipped {
+  color: var(--muted);
+}
+
+.sch-detail-history .sch-history-menu .icon-btn-small {
+  width: 2rem;
+  height: 2rem;
+  border-color: transparent;
+  background: transparent;
+}
+
+.sch-detail-history .sch-history-menu .icon-btn-small:hover {
+  background: var(--overlay);
+}
+
+.sch-detail-chart {
+  min-height: 0;
+}
+
+.sch-detail-chart:empty {
+  display: none;
+}
+
+.sch-detail-total {
+  margin: 0;
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .facts {
@@ -2204,9 +2332,20 @@ body.is-locked .toast {
     grid-column: 1 / -1;
   }
 
-  #account-detail .summary-strip,
-  .summary-strip {
-    grid-template-columns: 1fr;
+  #dash-summary,
+  #account-detail #ad-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+  }
+
+  #dash-summary .summary-item,
+  #account-detail #ad-summary .summary-item {
+    padding: 0.75rem 0.85rem;
+  }
+
+  #dash-summary .summary-item strong,
+  #account-detail #ad-summary .summary-item strong {
+    font-size: 1.15rem;
   }
 
   .summary-item {
@@ -2317,6 +2456,54 @@ body.is-locked .toast {
 
 .facts-details[open] > summary {
   margin-bottom: 0.9rem;
+}
+
+/* À venir (fiche compte) — repliable */
+.upcoming-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.upcoming-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.upcoming-details-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+
+.upcoming-details-title .muted {
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+.upcoming-details .chevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.2s ease;
+}
+
+.upcoming-details[open] .chevron {
+  transform: rotate(180deg);
+}
+
+.upcoming-details[open] > summary {
+  margin-bottom: 0.65rem;
+}
+
+.upcoming-details-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.45rem;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2636,6 +2823,7 @@ body.is-locked .toast {
 .item.sch-payment {
   grid-template-columns: 1fr auto auto;
   gap: 0.35rem 0.6rem;
+  cursor: pointer;
 }
 
 .item.sch-payment .icon-btn-small {

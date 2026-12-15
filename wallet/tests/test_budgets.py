@@ -292,3 +292,78 @@ def test_dashboard_budget_summary(client, accounts):
 
     other_month = client.get("/api/dashboard", params={"month": "2026-04"}).json()["budgets"]
     assert other_month["total"] == 5 and other_month["alert_count"] == 0
+
+
+def test_budget_scoped_to_account(client, accounts):
+    courant = accounts("Courant")
+    livret_resp = client.post(
+        "/api/accounts",
+        json={
+            "name": "Livret",
+            "currency": "EUR",
+            "initial_balance": 0,
+            "type": "epargne",
+        },
+    )
+    assert livret_resp.status_code == 201, livret_resp.text
+    livret = livret_resp.json()
+    food = category_id(client, "Alimentation")
+
+    spend(client, courant["id"], 40, "2026-03-02", food)
+    spend(client, livret["id"], 70, "2026-03-03", food)
+
+    linked = make_budget(
+        client,
+        name="Courses courant",
+        category_ids=[food],
+        account_id=courant["id"],
+    )
+    assert linked["account_id"] == courant["id"]
+    assert linked["account_name"] == "Courant"
+    assert linked["spent"] == 40
+
+    global_budget = make_budget(client, name="Courses global", category_ids=[food])
+    assert global_budget["account_id"] is None
+    assert global_budget["spent"] == 110
+
+    bad = client.post(
+        "/api/budgets",
+        json={
+            "name": "Compte fantôme",
+            "amount": 50,
+            "currency": "EUR",
+            "period_type": "monthly",
+            "account_id": 9999,
+            "category_ids": [food],
+        },
+        params={"month": "2026-03"},
+    )
+    assert bad.status_code == 400
+
+    not_courant = client.put(
+        f"/api/budgets/{linked['id']}",
+        json={
+            "name": "Courses courant",
+            "amount": 200,
+            "currency": "EUR",
+            "period_type": "monthly",
+            "account_id": livret["id"],
+            "category_ids": [food],
+        },
+        params={"month": "2026-03"},
+    )
+    assert not_courant.status_code == 400
+
+    create_livret = client.post(
+        "/api/budgets",
+        json={
+            "name": "Sur livret",
+            "amount": 50,
+            "currency": "EUR",
+            "period_type": "monthly",
+            "account_id": livret["id"],
+            "category_ids": [food],
+        },
+        params={"month": "2026-03"},
+    )
+    assert create_livret.status_code == 400

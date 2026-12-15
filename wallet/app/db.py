@@ -500,6 +500,17 @@ async def _migration_16_tx_notes(conn: aiosqlite.Connection) -> None:
         )
 
 
+async def _migration_17_budget_account(conn: aiosqlite.Connection) -> None:
+    """Optional account link so a budget only tracks one account's expenses."""
+    if not await _column_exists(conn, "budgets", "account_id"):
+        await conn.execute(
+            """
+            ALTER TABLE budgets ADD COLUMN account_id INTEGER
+                REFERENCES accounts(id) ON DELETE SET NULL
+            """
+        )
+
+
 Migration = Callable[[aiosqlite.Connection], Awaitable[None]]
 
 MIGRATIONS: list[Migration] = [
@@ -519,6 +530,7 @@ MIGRATIONS: list[Migration] = [
     _migration_14_credit_card_modes,
     _migration_15_tx_scheduled_match,
     _migration_16_tx_notes,
+    _migration_17_budget_account,
 ]
 
 

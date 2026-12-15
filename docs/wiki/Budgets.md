@@ -7,7 +7,10 @@
 1. Onglet **Budgets** → nouveau.  
 2. Montant et devise (celle de vos comptes concernés).  
 3. Une ou plusieurs **catégories de dépenses** (une catégorie principale inclut ses sous-catégories).  
-4. Sans catégorie : le budget couvre **toutes** les dépenses.
+4. Sans catégorie : le budget couvre **toutes** les dépenses.  
+5. Rattachez le budget à un **compte courant** (obligatoire) : seul ce compte alimente le suivi.
+
+Sur la fiche d’un compte courant, le bouton **Budgets** ouvre la liste des budgets liés pour le mois affiché.
 
 ## Deux modes de période
 
@@ -15,6 +18,8 @@
 | --- | --- |
 | **Chaque mois** | Se renouvelle automatiquement. Option *Reporter le reste non dépensé* : l’excédent s’ajoute au mois suivant (jamais de report négatif). |
 | **Période précise** | Dates de début / fin (ex. vacances). Visible dans tous les mois touchés, **sans** report. |
+
+Le **début de période** global (jour 1–28) se règle dans *Paramètres* : il décale le « mois » utilisé pour l’accueil, les budgets et les résumés (ex. du 25 au 24).
 
 ## Ce qui compte (et ce qui ne compte pas)
 

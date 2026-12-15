@@ -21,6 +21,23 @@ Rien n’est créé automatiquement.
 3. **Passer** : ignore cette occurrence.  
 4. Les échéances dépassées apparaissent **En retard** ; validez dans l’ordre.
 
+## Détail et historique
+
+Un **clic** sur un paiement planifié (liste) ouvre une fiche de détail : infos, historique des échéances passées, graphique des montants et total confirmé.
+
+Dans le tableau d’historique (menu **⋮** en fin de ligne) :
+
+| Statut | Actions |
+| --- | --- |
+| **Ignorée** | **Confirmer** (crée l’opération manquante) · **Reprogrammer** (annule le *Passer* et remet l’échéance comme prochaine, sans créer d’écriture) |
+| **Confirmée** | **Modifier l’opération** (ouvre l’écriture liée — utile en cas de mauvais rapprochement) |
+
+Les colonnes distinguent la date d’**échéance** prévue et la date réelle de l’**opération**.
+
+## Sur la fiche compte
+
+Sur un compte, le bouton calendrier (**Paiements planifiés**) liste les récurrences liées à ce compte (source ou destination d’un virement) dans une fenêtre dédiée.
+
 ## Calendrier et prévision
 
 - Vue **Liste** ou **Calendrier** avec navigation mois par mois.  
@@ -37,7 +54,8 @@ Rien n’est créé automatiquement.
 
 - Attendre que le loyer apparaisse tout seul dans le compte : il faut **Valider**.  
 - Compter un virement planifié comme une dépense dans le budget du mois (les virements sont exclus des totaux dépense/recette).  
-- Oublier de lier un planifié à une **dette** / carte quand le remboursement doit réduire l’encours (voir [Comptes avancés](Comptes-avances)).
+- Oublier de lier un planifié à une **dette** / carte quand le remboursement doit réduire l’encours (voir [Comptes avancés](Comptes-avances)).  
+- Avoir *Passé* une échéance future par erreur : utilisez **Reprogrammer** dans le détail, pas **Confirmer** (sinon une écriture est créée).
 
 ---
 

@@ -18,9 +18,13 @@ from . import db
 
 SETTING_PASSWORD = "password_hash"
 SETTING_TIMEOUT = "lock_timeout_minutes"
+SETTING_PERIOD_START_DAY = "period_start_day"
 DEFAULT_TIMEOUT_MINUTES = 5
 MIN_TIMEOUT_MINUTES = 1
 MAX_TIMEOUT_MINUTES = 1440
+DEFAULT_PERIOD_START_DAY = 1
+MIN_PERIOD_START_DAY = 1
+MAX_PERIOD_START_DAY = 28
 
 MAX_FREE_ATTEMPTS = 5
 MAX_BLOCK_SECONDS = 300
@@ -123,6 +127,22 @@ async def set_setting(conn: Any, key: str, value: str) -> None:
 
 async def get_password_hash(conn: Any) -> str | None:
     return await get_setting(conn, SETTING_PASSWORD)
+
+
+async def get_period_start_day(conn: Any) -> int:
+    """Global reporting period start day (1 = calendar month, up to 28)."""
+    raw = await get_setting(conn, SETTING_PERIOD_START_DAY)
+    try:
+        day = int(raw) if raw is not None else DEFAULT_PERIOD_START_DAY
+    except (TypeError, ValueError):
+        day = DEFAULT_PERIOD_START_DAY
+    return max(MIN_PERIOD_START_DAY, min(MAX_PERIOD_START_DAY, day))
+
+
+async def set_period_start_day(conn: Any, day: int) -> int:
+    day = max(MIN_PERIOD_START_DAY, min(MAX_PERIOD_START_DAY, int(day)))
+    await set_setting(conn, SETTING_PERIOD_START_DAY, str(day))
+    return day
 
 
 async def is_enabled(conn: Any) -> bool:

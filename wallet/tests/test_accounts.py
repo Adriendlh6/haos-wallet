@@ -324,6 +324,8 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
     assert data["income"] == 500
     assert data["expense"] == 50
     assert data["net"] == 450
+    assert data["transfer_in"] == 0
+    assert data["transfer_out"] == 0
     assert data["transfer_net"] == 0
     assert data["inflow"] == 500
     assert data["outflow"] == 50
@@ -333,6 +335,8 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
         "income": 0,
         "expense": 0,
         "net": 0,
+        "transfer_in": 0,
+        "transfer_out": 0,
         "transfer_net": 0,
         "inflow": 0,
         "outflow": 0,
@@ -345,6 +349,8 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
         "income": 500,
         "expense": 50,
         "net": 450,
+        "transfer_in": 0,
+        "transfer_out": 0,
         "transfer_net": 0,
         "inflow": 500,
         "outflow": 50,
@@ -355,6 +361,8 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
         "income": 0,
         "expense": 0,
         "net": 0,
+        "transfer_in": 0,
+        "transfer_out": 0,
         "transfer_net": 0,
         "inflow": 0,
         "outflow": 0,
@@ -364,6 +372,8 @@ def test_account_summary_counts_only_that_account_and_month(client, accounts):
             "income": 0,
             "expense": 0,
             "net": 0,
+            "transfer_in": 0,
+            "transfer_out": 0,
             "transfer_net": 0,
             "inflow": 0,
             "outflow": 0,
@@ -388,11 +398,17 @@ def test_account_summary_excludes_transfers(client, accounts):
     source_month = summary(client, source["id"], month="2026-03")
     assert source_month["expense"] == 10
     assert source_month["net"] == -10
+    assert source_month["transfer_in"] == 0
+    assert source_month["transfer_out"] == 40
     assert source_month["transfer_net"] == -40
+    assert source_month["inflow"] == 0
+    assert source_month["outflow"] == 50
     assert source_month["balance_delta"] == -50
 
     target_month = summary(client, target["id"], month="2026-03")
     assert target_month["income"] == 0
+    assert target_month["transfer_in"] == 40
+    assert target_month["transfer_out"] == 0
     assert target_month["transfer_net"] == 40
     assert target_month["inflow"] == 40
     assert target_month["outflow"] == 0

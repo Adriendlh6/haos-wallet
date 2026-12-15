@@ -10,6 +10,9 @@
   const MAX_LABELS = 5;
   const DEFAULT_COLOR = "#6b7280";
 
+  // Must be declared before state init (currentMonth reads it).
+  let periodStartDayValue = 1;
+
   const state = {
     accounts: [],
     categories: [],
@@ -92,6 +95,7 @@
       request: 0,
       returnToAccount: null,
     },
+    periodStartDay: 1,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -112,6 +116,10 @@
     },
     budgetDialog: $("budget-dialog"),
     budgetForm: $("budget-form"),
+    accountBudgetsDialog: $("account-budgets-dialog"),
+    accountScheduledDialog: $("account-scheduled-dialog"),
+    accountForecastDialog: $("account-forecast-dialog"),
+    scheduledDetailDialog: $("scheduled-detail-dialog"),
     toast: $("toast"),
     accountsList: $("accounts-list"),
     accountsSort: $("accounts-sort"),
@@ -131,9 +139,26 @@
 
   // ------------------------------------------------------------------ utils
 
+  function periodStartDay() {
+    return periodStartDayValue;
+  }
+
+  function setPeriodStartDay(day) {
+    const value = Math.max(1, Math.min(28, Math.trunc(Number(day)) || 1));
+    periodStartDayValue = value;
+    state.periodStartDay = value;
+    return value;
+  }
+
+  function periodForDate(date) {
+    const day = periodStartDay();
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    if (date.getDate() >= day) return key;
+    return shiftMonth(key, -1);
+  }
+
   function currentMonth() {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    return periodForDate(new Date());
   }
 
   function shiftMonth(month, delta) {
@@ -142,13 +167,41 @@
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
   }
 
-  function monthLabel(month) {
+  function periodRange(month, startDay = periodStartDay()) {
+    const [year, mon] = month.split("-").map(Number);
+    const day = Math.max(1, Math.min(28, Number(startDay) || 1));
+    const fromDate = new Date(year, mon - 1, day);
+    const toDate = new Date(year, mon, day - 1);
+    const iso = (date) =>
+      `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    return { from: iso(fromDate), to: iso(toDate) };
+  }
+
+  function formatPeriodDay(iso) {
+    const [year, mon, day] = iso.split("-").map(Number);
+    const label = new Date(year, mon - 1, day).toLocaleDateString("fr-FR", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    return label;
+  }
+
+  function calendarMonthLabel(month) {
     const [year, mon] = month.split("-").map(Number);
     const label = new Date(year, mon - 1, 1).toLocaleDateString("fr-FR", {
       month: "long",
       year: "numeric",
     });
     return label.charAt(0).toUpperCase() + label.slice(1);
+  }
+
+  function monthLabel(month) {
+    if (periodStartDay() !== 1) {
+      const { from, to } = periodRange(month);
+      return `${formatPeriodDay(from)} – ${formatPeriodDay(to)}`;
+    }
+    return calendarMonthLabel(month);
   }
 
   function apiUrl(path) {
@@ -1051,8 +1104,8 @@
     state.accountDetail.forecastOpen = false;
     state.accountDetail.goalsOpen = false;
     $("account-main").hidden = false;
-    $("account-forecast").hidden = true;
     $("account-goals").hidden = true;
+    if (els.accountForecastDialog?.open) els.accountForecastDialog.close();
   }
 
   function closeAccountDetail() {
@@ -1086,6 +1139,8 @@
     $("ad-from").value = "";
     $("ad-to").value = "";
     $("ad-facts-details").open = false;
+    const upcomingFold = $("ad-upcoming-details");
+    if (upcomingFold) upcomingFold.open = false;
     $("ad-filters-panel").hidden = true;
     $("ad-filters-btn").setAttribute("aria-expanded", "false");
     updateAccountBulkBar();
@@ -1180,8 +1235,8 @@
     state.accountDetail.goalsOpen = true;
     state.accountDetail.forecastOpen = false;
     state.goalsReturnToAccount = id;
+    if (els.accountForecastDialog?.open) els.accountForecastDialog.close();
     $("account-main").hidden = true;
-    $("account-forecast").hidden = true;
     $("account-goals").hidden = false;
     window.scrollTo(0, 0);
     state.goals = await api("api/goals");
@@ -1239,11 +1294,8 @@
   async function openAccountForecast() {
     if (state.accountDetail.id == null) return;
     state.accountDetail.forecastOpen = true;
-    state.accountDetail.goalsOpen = false;
-    $("account-main").hidden = true;
-    $("account-goals").hidden = true;
-    $("account-forecast").hidden = false;
-    window.scrollTo(0, 0);
+    $("af-forecast").innerHTML = '<div class="empty">Chargement…</div>';
+    els.accountForecastDialog.showModal();
     await loadAccountForecast();
   }
 
@@ -1256,7 +1308,7 @@
       return;
     }
     renderAccountHeader(account);
-    const tasks = [loadAccountTransactions(true)];
+    const tasks = [loadAccountTransactions(true), loadAccountUpcoming()];
     if (account.type !== "pret") tasks.unshift(loadAccountSummary());
     await Promise.all(tasks);
   }
@@ -1534,6 +1586,7 @@
     $("ad-month-panel").hidden =
       account.type === "pret" || account.type === "credit";
     $("ad-goal").hidden = account.type !== "epargne";
+    $("ad-budgets").hidden = account.type !== "courant";
     const loanActions = $("ad-loan-actions");
     const repayDebt = primaryLinkedLoanDebt(account);
     const isRevolvingCard =
@@ -1681,7 +1734,7 @@
     addButton.disabled = account.archived;
     addButton.title = account.archived
       ? "Compte clôturé : réactivez-le pour ajouter une transaction"
-      : "";
+      : "Ajouter une transaction";
   }
 
   function selectedCreditMode() {
@@ -1765,11 +1818,109 @@
     )}</small>`;
   }
 
+  function summaryTransferDontHtml(amount, currency, { signed = false } = {}) {
+    const value = Number(amount) || 0;
+    if (Math.abs(value) < 0.005) return "";
+    const shown = signed
+      ? `${value > 0 ? "+" : ""}${money(value, currency)}`
+      : money(value, currency);
+    return `<small class="muted">dont virement interne ${escapeHtml(shown)}</small>`;
+  }
+
+  function accountOccurrenceImpact(item, accountId) {
+    const amount = Number(item.amount) || 0;
+    if (item.type === "transfer") {
+      let net = 0;
+      if (Number(item.account_id) === accountId) net -= amount;
+      if (Number(item.to_account_id) === accountId) net += amount;
+      return net;
+    }
+    if (Number(item.account_id) !== accountId) return 0;
+    if (item.type === "income") return amount;
+    if (item.type === "expense") return -amount;
+    return Number(item.signed_amount) || 0;
+  }
+
+  function expandBudgetCategoryIds(selectedIds) {
+    if (!selectedIds.length) return new Set();
+    const selected = new Set(selectedIds.map(Number));
+    const expanded = new Set(selected);
+    state.categories.forEach((category) => {
+      if (category.parent_id != null && selected.has(Number(category.parent_id))) {
+        expanded.add(Number(category.id));
+      }
+    });
+    return expanded;
+  }
+
+  function occurrenceCoversBudget(item, expanded, restrict) {
+    if (!restrict) return true;
+    const categoryId =
+      item.category_id != null ? Number(item.category_id) : null;
+    return categoryId != null && expanded.has(categoryId);
+  }
+
+  function accountLinkedBudgetResidual(budgets, accountId, occurrences) {
+    let residual = 0;
+    for (const budget of budgets) {
+      if (Number(budget.account_id) !== accountId) continue;
+      const selected = budget.category_ids || [];
+      const restrict = selected.length > 0;
+      const expanded = expandBudgetCategoryIds(selected);
+      let covered = 0;
+      for (const item of occurrences) {
+        if (item.type !== "expense") continue;
+        if (Number(item.account_id) !== accountId) continue;
+        if (occurrenceCoversBudget(item, expanded, restrict)) {
+          covered += Number(item.amount) || 0;
+        }
+      }
+      const remaining = Math.max(0, Number(budget.remaining) || 0);
+      residual += Math.max(0, remaining - covered);
+    }
+    return residual;
+  }
+
+  function summaryForecastHtml(
+    currentBalance,
+    upcomingNet,
+    budgetResidual,
+    currency
+  ) {
+    const projected = currentBalance + upcomingNet - budgetResidual;
+    const lines = [];
+    if (Math.abs(upcomingNet) >= 0.005) {
+      lines.push(
+        `<small class="muted">dont à venir ${upcomingNet > 0 ? "+" : ""}${escapeHtml(
+          money(upcomingNet, currency)
+        )}</small>`
+      );
+    }
+    if (budgetResidual >= 0.005) {
+      lines.push(
+        `<small class="muted">dont budgets −${escapeHtml(
+          money(budgetResidual, currency)
+        )}</small>`
+      );
+    }
+    return `<div class="summary-item"><span>Prévisionnel</span><strong class="${
+      projected < 0 ? "expense" : ""
+    }">${money(projected, currency)}</strong>${lines.join("")}</div>`;
+  }
+
   async function loadAccountSummary() {
     const detail = state.accountDetail;
     const id = detail.id;
     $("ad-month-label").textContent = monthLabel(detail.month);
-    const data = await api(`api/accounts/${id}/summary${queryString({ month: detail.month })}`);
+    const { from, to } = monthRange(detail.month);
+    const [data, occurrences, budgets] = await Promise.all([
+      api(`api/accounts/${id}/summary${queryString({ month: detail.month })}`),
+      api(
+        "api/scheduled/occurrences" +
+          queryString({ date_from: from, date_to: to, include_late: "true" })
+      ).catch(() => ({ items: [] })),
+      api("api/budgets" + queryString({ month: detail.month })).catch(() => []),
+    ]);
     if (detail.id !== id) return;
     const account = detailAccount();
     const currency = account ? account.currency : "EUR";
@@ -1777,19 +1928,47 @@
       income: 0,
       expense: 0,
       net: 0,
+      transfer_in: 0,
+      transfer_out: 0,
       transfer_net: 0,
       inflow: 0,
       outflow: 0,
       balance_delta: 0,
     };
+    const transferIn = Number(data.transfer_in) || 0;
+    const transferOut = Number(data.transfer_out) || 0;
     const transferNet = Number(data.transfer_net) || 0;
     const balanceDelta = Number(data.balance_delta) || 0;
     const inflow = Number(data.inflow) || 0;
     const outflow = Number(data.outflow) || 0;
-    const prevTransfer = Number(prev.transfer_net) || 0;
     const prevDelta = Number(prev.balance_delta) || 0;
     const prevInflow = Number(prev.inflow) || 0;
     const prevOutflow = Number(prev.outflow) || 0;
+    const occurrenceItems = occurrences.items || [];
+    const upcomingNet = occurrenceItems
+      .filter(
+        (item) =>
+          Number(item.account_id) === id || Number(item.to_account_id) === id
+      )
+      .reduce((sum, item) => sum + accountOccurrenceImpact(item, id), 0);
+    const budgetResidual =
+      account && account.type === "courant"
+        ? accountLinkedBudgetResidual(budgets, id, occurrenceItems)
+        : 0;
+    const currentMonth = todayIso().slice(0, 7);
+    const currentBalance = Number(account && account.balance) || 0;
+    const showForecast =
+      Math.abs(upcomingNet) >= 0.005 ||
+      budgetResidual >= 0.005 ||
+      detail.month >= currentMonth;
+    const forecastCard = showForecast
+      ? summaryForecastHtml(
+          currentBalance,
+          upcomingNet,
+          budgetResidual,
+          currency
+        )
+      : "";
     // Savings (and months with only transfers) : versements/retraits instead of empty cash P&L.
     const cashEmpty =
       Math.abs(Number(data.income) || 0) < 0.005 &&
@@ -1802,53 +1981,46 @@
       <div class="summary-item"><span>Versements</span><strong class="income">${money(
         inflow,
         currency
-      )}</strong>${summaryDeltaHtml(inflow, prevInflow, currency)}</div>
+      )}</strong>${summaryDeltaHtml(inflow, prevInflow, currency)}
+      ${summaryTransferDontHtml(transferIn, currency)}</div>
       <div class="summary-item"><span>Retraits</span><strong class="expense">${money(
         outflow,
         currency
       )}</strong>${summaryDeltaHtml(outflow, prevOutflow, currency, {
         invert: true,
-      })}</div>
-      <div class="summary-item"><span>Variation du solde</span><strong class="${
+      })}
+      ${summaryTransferDontHtml(transferOut, currency)}</div>
+      <div class="summary-item"><span>Résultat</span><strong class="${
         balanceDelta < 0 ? "expense" : "income"
       }">${balanceDelta > 0 ? "+" : ""}${money(
         balanceDelta,
         currency
       )}</strong>${summaryDeltaHtml(balanceDelta, prevDelta, currency)}
-      <small class="muted">Virements inclus</small></div>`;
+      ${summaryTransferDontHtml(transferNet, currency, { signed: true })}</div>
+      ${forecastCard}`;
       return;
     }
     $("ad-summary").innerHTML = `
       <div class="summary-item"><span>Revenus</span><strong class="income">${money(
-        data.income,
+        inflow,
         currency
-      )}</strong>${summaryDeltaHtml(data.income, prev.income, currency)}</div>
+      )}</strong>${summaryDeltaHtml(inflow, prevInflow, currency)}
+      ${summaryTransferDontHtml(transferIn, currency)}</div>
       <div class="summary-item"><span>Dépenses</span><strong class="expense">${money(
-        data.expense,
+        outflow,
         currency
-      )}</strong>${summaryDeltaHtml(data.expense, prev.expense, currency, {
+      )}</strong>${summaryDeltaHtml(outflow, prevOutflow, currency, {
         invert: true,
-      })}</div>
+      })}
+      ${summaryTransferDontHtml(transferOut, currency)}</div>
       <div class="summary-item"><span>Résultat</span><strong class="${
-        data.net < 0 ? "expense" : "income"
-      }">${data.net > 0 ? "+" : ""}${money(
-      data.net,
-      currency
-    )}</strong>${summaryDeltaHtml(data.net, prev.net, currency)}
-      <small class="muted">Hors virements</small></div>
-      <div class="summary-item"><span>Virements nets</span><strong class="${
-        transferNet < 0 ? "expense" : "income"
-      }">${transferNet > 0 ? "+" : ""}${money(
-      transferNet,
-      currency
-    )}</strong>${summaryDeltaHtml(transferNet, prevTransfer, currency)}</div>
-      <div class="summary-item"><span>Variation du solde</span><strong class="${
         balanceDelta < 0 ? "expense" : "income"
       }">${balanceDelta > 0 ? "+" : ""}${money(
-      balanceDelta,
-      currency
-    )}</strong>${summaryDeltaHtml(balanceDelta, prevDelta, currency)}
-      <small class="muted">Dont virements</small></div>`;
+        balanceDelta,
+        currency
+      )}</strong>${summaryDeltaHtml(balanceDelta, prevDelta, currency)}
+      ${summaryTransferDontHtml(transferNet, currency, { signed: true })}</div>
+      ${forecastCard}`;
   }
 
   async function loadAccountTransactions(reset = true) {
@@ -2100,7 +2272,7 @@
       accountPart = escapeHtml(tx.account_name);
     }
 
-    const meta = [formatDate(tx.date), accountPart];
+    const meta = forAccountDetail ? [accountPart] : [formatDate(tx.date), accountPart];
     if (tx.category_name) {
       meta.push(`${dot(tx.category_color)}${escapeHtml(tx.category)}`);
     }
@@ -2651,6 +2823,9 @@
         : budget.rollover
           ? " · Report activé"
           : "";
+    const accountPart = budget.account_name
+      ? ` · ${escapeHtml(budget.account_name)}`
+      : "";
     return `
       <article class="item budget-card status-${budget.status}" data-budget-id="${budget.id}">
         <div class="budget-head">
@@ -2663,7 +2838,7 @@
           <span>${money(budget.spent, budget.currency)} / ${money(budget.available, budget.currency)}</span>
           <strong class="budget-remaining">${budgetRemainingText(budget)}</strong>
         </div>
-        <p class="item-meta">${budgetPeriodText(budget)}${carry}</p>
+        <p class="item-meta">${budgetPeriodText(budget)}${accountPart}${carry}</p>
             <div class="item-actions">
           <button class="btn small ghost" data-action="edit-budget" type="button">Modifier</button>
           <button class="btn small danger" data-action="delete-budget" type="button">Supprimer</button>
@@ -2688,6 +2863,58 @@
       "api/budgets" + queryString({ month: state.dashboard.month })
     );
     renderBudgets();
+  }
+
+  let accountBudgetsList = [];
+
+  function renderAccountBudgetsList(budgets) {
+    const container = $("account-budgets-list");
+    if (!budgets.length) {
+      container.innerHTML =
+        '<div class="empty">Aucun budget lié à ce compte.</div>';
+      return;
+    }
+    container.innerHTML = budgets.map(budgetCardHtml).join("");
+  }
+
+  async function openAccountBudgetsDialog() {
+    const accountId = state.accountDetail.id;
+    if (!accountId) return;
+    const month = state.accountDetail.month;
+    $("account-budgets-title").textContent = `Budgets · ${monthLabel(month)}`;
+    accountBudgetsList = (
+      await api("api/budgets" + queryString({ month }))
+    ).filter((budget) => Number(budget.account_id) === accountId);
+    renderAccountBudgetsList(accountBudgetsList);
+    els.accountBudgetsDialog.showModal();
+  }
+
+  let accountScheduledList = [];
+
+  function renderAccountScheduledList(payments) {
+    const container = $("account-scheduled-list");
+    if (!payments.length) {
+      container.innerHTML =
+        '<div class="empty">Aucun paiement planifié lié à ce compte.</div>';
+      return;
+    }
+    container.innerHTML = payments.map(scheduledPaymentHtml).join("");
+  }
+
+  async function openAccountScheduledDialog() {
+    const accountId = state.accountDetail.id;
+    if (!accountId) return;
+    const account = state.accounts.find((entry) => entry.id === accountId);
+    $("account-scheduled-title").textContent = account
+      ? `Paiements planifiés · ${account.name}`
+      : "Paiements planifiés";
+    accountScheduledList = (await api("api/scheduled")).filter(
+      (payment) =>
+        Number(payment.account_id) === accountId ||
+        Number(payment.to_account_id) === accountId
+    );
+    renderAccountScheduledList(accountScheduledList);
+    els.accountScheduledDialog.showModal();
   }
 
   function renderDashboardBudgets(summary) {
@@ -2830,6 +3057,7 @@
         ? state.dashboard.currency
         : currencies[0];
 
+    fillBudgetAccountSelect(budget);
     const period = budget ? budget.period_type : "monthly";
     document.querySelector(`input[name="budget-period"][value="${period}"]`).checked = true;
     $("budget-start").value = budget && budget.start_date ? budget.start_date : "";
@@ -2839,6 +3067,37 @@
     renderBudgetCategoryChips();
     updateBudgetFormForPeriod();
     els.budgetDialog.showModal();
+  }
+
+  function fillBudgetAccountSelect(budget) {
+    const select = $("budget-account");
+    if (!select) return;
+    const currency = $("budget-currency").value;
+    const options = state.accounts.filter(
+      (account) =>
+        !account.archived &&
+        !account.excluded &&
+        account.currency === currency &&
+        account.type === "courant"
+    );
+    if (
+      budget &&
+      budget.account_id &&
+      !options.some((account) => account.id === budget.account_id)
+    ) {
+      const orphan = state.accounts.find((account) => account.id === budget.account_id);
+      if (orphan) options.unshift(orphan);
+    }
+    select.innerHTML =
+      `<option value="">Tous les comptes (même devise)</option>` +
+      options
+        .map(
+          (account) =>
+            `<option value="${account.id}">${escapeHtml(account.name)}</option>`
+        )
+        .join("");
+    select.value =
+      budget && budget.account_id ? String(budget.account_id) : "";
   }
 
   // --------------------------------------------------------------- dashboard
@@ -2965,9 +3224,9 @@
     const today = todayIso();
     const monthsBack = { month: 0, "3m": 2, "6m": 5, "12m": 11 }[stats.period];
     if (monthsBack !== undefined) {
-      let month = today.slice(0, 7);
+      let month = currentMonth();
       for (let i = 0; i < monthsBack; i++) month = shiftMonth(month, -1);
-      return { from: `${month}-01`, to: today };
+      return { from: monthRange(month).from, to: today };
     }
     if (stats.period === "year") return { from: `${today.slice(0, 4)}-01-01`, to: today };
     return { from: stats.from, to: stats.to };
@@ -3134,7 +3393,7 @@
             ? `<text x="${cx}" y="${H - 10}" text-anchor="middle" class="chart-axis">${escapeHtml(monthShortLabel(entry.month, compact))}</text>`
             : "";
         return `
-        <g class="bar-group" data-month="${entry.month}" tabindex="0" role="button" aria-label="${escapeHtml(monthLabel(entry.month))}">
+        <g class="bar-group" data-month="${entry.month}" tabindex="0" role="button" aria-label="${escapeHtml(calendarMonthLabel(entry.month))}">
           <rect x="${left + group * index}" y="${top}" width="${group}" height="${plotH}" class="bar-hit" />
           <rect x="${cx - barW - 1}" y="${top + plotH - incomeH}" width="${barW}" height="${incomeH}" rx="3" class="bar-income" />
           <rect x="${cx + 1}" y="${top + plotH - expenseH}" width="${barW}" height="${expenseH}" rx="3" class="bar-expense" />
@@ -3585,7 +3844,7 @@
       node.classList.toggle("is-selected", node === group);
     });
     const cur = data.currency;
-    $("st-monthly-readout").textContent = `${monthLabel(entry.month)} · Revenus ${money(entry.income, cur)} · Dépenses ${money(entry.expense, cur)} · Résultat ${money(entry.net, cur)}`;
+    $("st-monthly-readout").textContent = `${calendarMonthLabel(entry.month)} · Revenus ${money(entry.income, cur)} · Dépenses ${money(entry.expense, cur)} · Résultat ${money(entry.net, cur)}`;
   };
   $("st-monthly").addEventListener("click", (event) => showMonthDetail(event.target));
   $("st-monthly").addEventListener("keydown", (event) => {
@@ -3597,7 +3856,13 @@
 
   const bindBalanceChart = (key) => {
     const container = $(
-      key === "st" ? "st-balance" : key === "af" ? "af-forecast" : "sch-forecast"
+      key === "st"
+        ? "st-balance"
+        : key === "af"
+          ? "af-forecast"
+          : key === "schDetail"
+            ? "scheduled-detail-chart"
+            : "sch-forecast"
     );
     const showPoint = (event) => {
       const svg = $(`${key}-balance-svg`);
@@ -3634,6 +3899,7 @@
   bindBalanceChart("st");
   bindBalanceChart("sch");
   bindBalanceChart("af");
+  bindBalanceChart("schDetail");
 
   // Transaction form interactions
   document.querySelectorAll('input[name="tx-type"]').forEach((radio) => {
@@ -3684,6 +3950,9 @@
   );
   document.querySelectorAll('input[name="budget-period"]').forEach((radio) => {
     radio.addEventListener("change", updateBudgetFormForPeriod);
+  });
+  $("budget-currency").addEventListener("change", () => {
+    fillBudgetAccountSelect(null);
   });
   $("budget-categories").addEventListener("click", (event) => {
     const chip = event.target.closest("button[data-category-id]");
@@ -3926,6 +4195,8 @@
     event.preventDefault();
     const id = $("budget-id").value;
     const period = currentBudgetPeriod();
+    const accountEl = $("budget-account");
+    const accountValue = accountEl ? accountEl.value : "";
     const payload = {
       name: $("budget-name").value.trim(),
       amount: Number($("budget-amount").value || 0),
@@ -3934,6 +4205,7 @@
       start_date: period === "custom" ? $("budget-start").value : null,
       end_date: period === "custom" ? $("budget-end").value : null,
       rollover: period === "monthly" && $("budget-rollover").checked,
+      account_id: accountValue ? Number(accountValue) : null,
       category_ids: [...state.selectedBudgetCategories],
     };
     if (period === "custom" && payload.start_date > payload.end_date) {
@@ -4076,10 +4348,12 @@
   $("ad-forecast").addEventListener("click", () => {
     openAccountForecast().catch(reportError);
   });
+  els.accountForecastDialog.addEventListener("close", () => {
+    state.accountDetail.forecastOpen = false;
+  });
   $("ad-goal").addEventListener("click", () => {
     openAccountGoals().catch(reportError);
   });
-  $("af-back").addEventListener("click", showAccountMain);
   $("ag-back").addEventListener("click", () => {
     state.goalsReturnToAccount = null;
     showAccountMain();
@@ -4088,6 +4362,116 @@
   $("ad-add").addEventListener("click", () =>
     openTransactionDialog(null, state.accountDetail.id)
   );
+  $("ad-budgets").addEventListener("click", () => {
+    runBusy(() => openAccountBudgetsDialog(), {
+      label: "Chargement…",
+    }).catch(reportError);
+  });
+  $("ad-scheduled").addEventListener("click", () => {
+    runBusy(() => openAccountScheduledDialog(), {
+      label: "Chargement…",
+    }).catch(reportError);
+  });
+  $("account-scheduled-list").addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (!button) {
+      const item = event.target.closest("[data-scheduled-id]");
+      if (!item) return;
+      const id = Number(item.dataset.scheduledId);
+      const payment = accountScheduledList.find((entry) => entry.id === id);
+      if (!payment) return;
+      runBusy(() => openScheduledDetail(payment), {
+        label: "Chargement…",
+      }).catch(reportError);
+      return;
+    }
+    if (button.dataset.action === "tx-menu") {
+      const menu = button.parentElement.querySelector(".menu");
+      closeTxMenus(menu);
+      menu.hidden = !menu.hidden;
+      button.setAttribute("aria-expanded", String(!menu.hidden));
+      if (!menu.hidden) {
+        const room = window.innerHeight - button.getBoundingClientRect().bottom;
+        menu.classList.toggle("up", room < 190);
+      }
+      return;
+    }
+    closeTxMenus();
+    const item = button.closest("[data-scheduled-id]");
+    if (!item) return;
+    const id = Number(item.dataset.scheduledId);
+    const payment = accountScheduledList.find((entry) => entry.id === id);
+    if (!payment) return;
+    try {
+      if (button.dataset.action === "edit-scheduled") {
+        els.accountScheduledDialog.close();
+        openScheduledDialog(payment);
+        return;
+      }
+      if (button.dataset.action === "toggle-scheduled") {
+        await api(`api/scheduled/${id}`, {
+          method: "PUT",
+          body: JSON.stringify(
+            schedulePayload(payment, { active: !payment.active })
+          ),
+        });
+        showToast(payment.active ? "Paiement mis en pause" : "Paiement repris");
+        const accountId = state.accountDetail.id;
+        accountScheduledList = (await api("api/scheduled")).filter(
+          (entry) =>
+            Number(entry.account_id) === accountId ||
+            Number(entry.to_account_id) === accountId
+        );
+        renderAccountScheduledList(accountScheduledList);
+        return;
+      }
+      if (button.dataset.action === "delete-scheduled") {
+        if (
+          !confirm(
+            `Supprimer le paiement planifié « ${payment.name} » ? Les transactions déjà créées sont conservées.`
+          )
+        ) {
+          return;
+        }
+        await api(`api/scheduled/${id}`, { method: "DELETE" });
+        showToast("Paiement supprimé", "ok");
+        accountScheduledList = accountScheduledList.filter(
+          (entry) => entry.id !== id
+        );
+        renderAccountScheduledList(accountScheduledList);
+      }
+    } catch (error) {
+      reportError(error);
+    }
+  });
+  $("account-budgets-list").addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (!button) return;
+    const item = button.closest("[data-budget-id]");
+    if (!item) return;
+    const id = Number(item.dataset.budgetId);
+    const budget = accountBudgetsList.find((entry) => entry.id === id);
+    if (!budget) return;
+    if (button.dataset.action === "edit-budget") {
+      els.accountBudgetsDialog.close();
+      openBudgetDialog(budget);
+      return;
+    }
+    if (button.dataset.action === "delete-budget") {
+      if (!confirm(`Supprimer le budget « ${budget.name} » ?`)) return;
+      try {
+        await api(`api/budgets/${id}`, { method: "DELETE" });
+        showToast("Budget supprimé", "ok");
+        accountBudgetsList = accountBudgetsList.filter(
+          (entry) => entry.id !== id
+        );
+        renderAccountBudgetsList(accountBudgetsList);
+        await refreshAll();
+      } catch (error) {
+        reportError(error);
+      }
+    }
+  });
   // Options menu (Modifier / Clôturer / Supprimer)
   const closeAccountMenu = () => {
     $("ad-menu").hidden = true;
@@ -4230,7 +4614,12 @@
     clearAccountSelection({ render: false });
     state.accountDetail.month = shiftMonth(state.accountDetail.month, delta);
     runBusy(
-      () => Promise.all([loadAccountSummary(), loadAccountTransactions(true)]),
+      () =>
+        Promise.all([
+          loadAccountSummary(),
+          loadAccountTransactions(true),
+          loadAccountUpcoming(),
+        ]),
       { label: "Chargement…" }
     ).catch(reportError);
   };
@@ -5189,8 +5578,38 @@
     });
   }
 
+  function fillPeriodStartDaySelect() {
+    const select = $("settings-period-start-day");
+    if (!select || select.options.length) return;
+    select.innerHTML = Array.from({ length: 28 }, (_, index) => {
+      const day = index + 1;
+      const label =
+        day === 1
+          ? "1 — mois calendaire"
+          : `${day} — du ${day} au ${day === 1 ? 31 : day - 1}`;
+      return `<option value="${day}">${label}</option>`;
+    }).join("");
+  }
+
+  function syncPeriodStartDayControl() {
+    fillPeriodStartDaySelect();
+    $("settings-period-start-day").value = String(periodStartDay());
+  }
+
+  async function loadPreferences() {
+    const prefs = await api("api/preferences");
+    setPeriodStartDay(prefs.period_start_day);
+    state.dashboard.month = currentMonth();
+    state.accountDetail.month = currentMonth();
+    // Keep the scheduled calendar on a real calendar month.
+    const now = new Date();
+    state.scheduled.month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    syncPeriodStartDayControl();
+  }
+
   function renderSettings() {
     fillTimeoutSelects();
+    syncPeriodStartDayControl();
     $("lock-setup-form").hidden = lock.enabled;
     $("lock-manage").hidden = !lock.enabled;
     ["lock-setup-password", "lock-setup-confirm", "lock-change-new", "lock-change-confirm", "lock-change-current", "lock-disable-current"].forEach(
@@ -5202,6 +5621,30 @@
     $("security-state").textContent = lock.enabled ? "(activé)" : "(désactivé)";
     syncInterfaceControls();
   }
+
+  $("settings-period-start-day").addEventListener("change", async () => {
+    const day = Number($("settings-period-start-day").value);
+    try {
+      await runBusy(
+        async () => {
+          const prefs = await api("api/preferences", {
+            method: "PUT",
+            body: JSON.stringify({ period_start_day: day }),
+          });
+          setPeriodStartDay(prefs.period_start_day);
+          state.dashboard.month = currentMonth();
+          state.accountDetail.month = currentMonth();
+          syncPeriodStartDayControl();
+          await refreshAll();
+          showToast("Période mise à jour", "ok");
+        },
+        { label: "Enregistrement…" }
+      );
+    } catch (error) {
+      syncPeriodStartDayControl();
+      reportError(error);
+    }
+  });
 
   document.querySelectorAll('input[name="settings-theme"]').forEach((input) => {
     input.addEventListener("change", () => {
@@ -6373,6 +6816,7 @@
           applySpaceInfo(result);
           hideLockScreen();
           startInactivityWatch();
+          await loadPreferences();
           await refreshAll();
           showToast("Déverrouillé", "ok");
         },
@@ -6511,9 +6955,9 @@
     const s = state.scheduled;
     const items = s.occurrences;
     const container = $("sch-occurrences");
-    $("sch-cal-label").textContent = monthLabel(s.month);
+    $("sch-cal-label").textContent = calendarMonthLabel(s.month);
     if (!items.length) {
-      container.innerHTML = `<div class="empty">Aucune échéance en ${escapeHtml(monthLabel(s.month))}.${
+      container.innerHTML = `<div class="empty">Aucune échéance en ${escapeHtml(calendarMonthLabel(s.month))}.${
         s.payments.length ? "" : " Créez un paiement planifié pour suivre vos loyers, abonnements ou salaires."
       }</div>`;
       return;
@@ -6525,7 +6969,7 @@
         ? `<h3 class="group-title">En retard</h3>${late.map(occurrenceHtml).join("")}`
         : "") +
       (upcoming.length
-        ? `<h3 class="group-title">${escapeHtml(monthLabel(s.month))}</h3>${upcoming.map(occurrenceHtml).join("")}`
+        ? `<h3 class="group-title">${escapeHtml(calendarMonthLabel(s.month))}</h3>${upcoming.map(occurrenceHtml).join("")}`
         : "");
   }
 
@@ -6533,7 +6977,7 @@
 
   function renderCalendar() {
     const s = state.scheduled;
-    $("sch-cal-label").textContent = monthLabel(s.month);
+    $("sch-cal-label").textContent = calendarMonthLabel(s.month);
     const [year, mon] = s.month.split("-").map(Number);
     const offset = (new Date(year, mon - 1, 1).getDay() + 6) % 7;
     const days = new Date(year, mon, 0).getDate();
@@ -6649,6 +7093,170 @@
       </article>`;
   }
 
+  let scheduledDetailPayment = null;
+
+  function scheduledTypeLabel(payment) {
+    if (payment.type === "transfer") return "Virement";
+    if (payment.type === "income") return "Recette";
+    return "Dépense";
+  }
+
+  function scheduledStatusLabel(payment) {
+    if (payment.finished) return "Terminé";
+    if (payment.paused) return "En pause";
+    return "Actif";
+  }
+
+  function scheduledHistoryMenuHtml(entry) {
+    const due = entry.due_date || entry.date;
+    let items = "";
+    if (entry.status === "skipped") {
+      items = `
+        <button class="menu-item" data-action="restore-occurrence" data-due-date="${escapeHtml(due)}" type="button" role="menuitem">Confirmer</button>
+        <button class="menu-item danger" data-action="unskip-occurrence" data-due-date="${escapeHtml(due)}" type="button" role="menuitem">Reprogrammer</button>`;
+    } else if (entry.status === "confirmed" && entry.transaction_id) {
+      items = `
+        <button class="menu-item" data-action="edit-linked-tx" data-transaction-id="${Number(entry.transaction_id)}" type="button" role="menuitem">Modifier l’opération</button>`;
+    } else {
+      return "";
+    }
+    return `<div class="menu-wrap tx-menu sch-history-menu">
+      <button class="icon-btn icon-btn-small" data-action="tx-menu" type="button" aria-label="Options de l’échéance" title="Options" aria-haspopup="menu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <g fill="currentColor">
+            <circle cx="5.5" cy="12" r="1.7" />
+            <circle cx="12" cy="12" r="1.7" />
+            <circle cx="18.5" cy="12" r="1.7" />
+          </g>
+        </svg>
+      </button>
+      <div class="menu" role="menu" hidden>${items}</div>
+    </div>`;
+  }
+
+  function renderScheduledDetailHistory(items, currency) {
+    const container = $("scheduled-detail-history");
+    if (!items.length) {
+      container.innerHTML =
+        '<div class="empty">Aucune échéance passée.</div>';
+      return;
+    }
+    const rows = items
+      .map((entry) => {
+        const status =
+          entry.status === "confirmed" ? "Confirmée" : "Ignorée";
+        const statusClass =
+          entry.status === "confirmed"
+            ? "sch-status-confirmed"
+            : "sch-status-skipped";
+        const due = entry.due_date || entry.date;
+        const operation = entry.operation_date
+          ? formatDate(entry.operation_date)
+          : "—";
+        return `<div class="schedule-row">
+          <span>${escapeHtml(formatDate(due))}</span>
+          <span>${escapeHtml(operation)}</span>
+          <span>${escapeHtml(money(entry.amount, currency))}</span>
+          <span class="sch-detail-status"><span class="${statusClass}">${status}</span></span>
+          ${scheduledHistoryMenuHtml(entry)}
+        </div>`;
+      })
+      .join("");
+    container.innerHTML = `
+      <div class="schedule-table">
+        <div class="schedule-row schedule-head">
+          <span>Échéance</span><span>Opération</span><span>Montant</span><span>Statut</span><span></span>
+        </div>
+        ${rows}
+      </div>`;
+  }
+
+  function renderScheduledDetailChart(items, currency) {
+    const container = $("scheduled-detail-chart");
+    if (items.length < 2) {
+      container.innerHTML = "";
+      return;
+    }
+    const series = items.map((entry) => ({
+      date: entry.date,
+      balance: Number(entry.amount),
+    }));
+    const width = Math.max(
+      280,
+      Math.min(SVG_NS_W, Math.round(container.clientWidth || 480))
+    );
+    container.innerHTML = statsBalanceHtml(series, currency, width, "schDetail");
+    const readout = $("schDetail-balance-readout");
+    if (readout) {
+      const last = series[series.length - 1];
+      const amounts = series.map((point) => point.balance);
+      const label = `Montant au ${formatDate(last.date)} : ${money(last.balance, currency)} · min ${money(Math.min(...amounts), currency)} · max ${money(Math.max(...amounts), currency)}`;
+      readout.dataset.default = label;
+      readout.textContent = label;
+      const svg = $("schDetail-balance-svg");
+      if (svg) svg.setAttribute("aria-label", "Évolution du montant");
+    }
+  }
+
+  function fillScheduledDetail(data) {
+    const payment = data.payment;
+    scheduledDetailPayment = payment;
+    $("scheduled-detail-id").value = String(payment.id);
+    $("scheduled-detail-title").textContent = payment.name || "Détail du paiement planifié";
+    const currency = data.currency || payment.account_currency || "EUR";
+    const transfer = payment.type === "transfer";
+    const accountValue = transfer
+      ? `${payment.account_name || "?"} → ${payment.to_account_name || "?"}`
+      : payment.account_name || "—";
+    const labels = (payment.labels || []).map((label) => label.name).filter(Boolean);
+    const rows = [
+      ["Type", scheduledTypeLabel(payment)],
+      ["Montant", money(payment.amount, currency)],
+      ["Compte", accountValue],
+      ["Fréquence", frequencyText(payment) || "—"],
+      ["Début", formatDate(payment.start_date)],
+    ];
+    const end = endText(payment);
+    if (end) rows.push(["Fin", end]);
+    rows.push([
+      "Prochaine échéance",
+      payment.next_date ? formatDate(payment.next_date) : "—",
+    ]);
+    rows.push(["Statut", scheduledStatusLabel(payment)]);
+    if (!transfer) {
+      rows.push(["Catégorie", payment.category || payment.category_name || "—"]);
+      rows.push(["Étiquettes", labels.length ? labels.join(", ") : "—"]);
+    }
+    $("scheduled-detail-facts").innerHTML = rows
+      .map(
+        ([label, value]) =>
+          `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(String(value))}</dd></div>`
+      )
+      .join("");
+    renderScheduledDetailHistory(data.items || [], currency);
+    renderScheduledDetailChart(data.items || [], currency);
+    const totalEl = $("scheduled-detail-total");
+    totalEl.hidden = false;
+    totalEl.innerHTML = `<span>Montant total</span><strong>${escapeHtml(
+      money(data.total || 0, currency)
+    )}</strong>`;
+    const toggle = $("btn-sch-detail-toggle");
+    toggle.hidden = Boolean(payment.finished);
+    toggle.textContent = payment.active ? "Mettre en pause" : "Reprendre";
+  }
+
+  async function openScheduledDetail(paymentOrId) {
+    const id =
+      typeof paymentOrId === "object" && paymentOrId
+        ? paymentOrId.id
+        : Number(paymentOrId);
+    if (!id) return;
+    const data = await api(`api/scheduled/${id}/history`);
+    fillScheduledDetail(data);
+    const dialog = els.scheduledDetailDialog;
+    if (!dialog.open) dialog.showModal();
+  }
+
   function renderScheduledPayments() {
     const payments = state.scheduled.payments;
     $("sch-payments").innerHTML = payments.length
@@ -6680,23 +7288,27 @@
     $("sch-calendar-mode").hidden = s.mode !== "calendar";
   }
 
-  function monthRange(month) {
+  function calendarMonthRange(month) {
     const [year, mon] = month.split("-").map(Number);
     const last = new Date(year, mon, 0).getDate();
     return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, "0")}` };
   }
 
+  function monthRange(month) {
+    return periodRange(month);
+  }
+
   async function loadCalendarItems() {
-    const { from, to } = monthRange(state.scheduled.month);
+    const { from, to } = calendarMonthRange(state.scheduled.month);
     const data = await api(
       "api/scheduled/occurrences" + queryString({ date_from: from, date_to: to })
     );
     return data.items;
   }
 
-  // Occurrences of the selected month, plus the overdue ones.
+  // Occurrences of the selected calendar month, plus the overdue ones.
   async function loadMonthOccurrences() {
-    const { from, to } = monthRange(state.scheduled.month);
+    const { from, to } = calendarMonthRange(state.scheduled.month);
     const data = await api(
       "api/scheduled/occurrences" +
         queryString({ date_from: from, date_to: to, include_late: "true" })
@@ -6745,6 +7357,54 @@
     renderOccurrences();
     renderForecast();
     if (s.mode === "calendar") renderCalendar();
+  }
+
+  async function loadAccountUpcoming() {
+    const detail = state.accountDetail;
+    const panel = $("ad-upcoming-panel");
+    const list = $("ad-upcoming");
+    const count = $("ad-upcoming-count");
+    const fold = $("ad-upcoming-details");
+    if (!panel || !list) return;
+    if (detail.id === null) {
+      panel.hidden = true;
+      list.innerHTML = "";
+      if (count) count.textContent = "";
+      return;
+    }
+    const accountId = detail.id;
+    const month = detail.month;
+    const { from, to } = monthRange(month);
+    const wasOpen = fold ? fold.open : false;
+    try {
+      const occurrences = await api(
+        "api/scheduled/occurrences" +
+          queryString({ date_from: from, date_to: to, include_late: "true" })
+      );
+      if (detail.id !== accountId) return;
+      const items = (occurrences.items || []).filter(
+        (item) =>
+          Number(item.account_id) === accountId ||
+          Number(item.to_account_id) === accountId
+      );
+      if (!items.length) {
+        panel.hidden = true;
+        list.innerHTML = "";
+        if (count) count.textContent = "";
+        return;
+      }
+      panel.hidden = false;
+      if (count) {
+        count.textContent = `(${items.length})`;
+      }
+      list.innerHTML = items.map(occurrenceHtml).join("");
+      if (fold) fold.open = wasOpen;
+    } catch (error) {
+      panel.hidden = true;
+      list.innerHTML = "";
+      if (count) count.textContent = "";
+      reportError(error);
+    }
   }
 
   // Home: next occurrences and the projected balance.
@@ -6837,8 +7497,8 @@
       }
     }
   };
-  ["dash-upcoming", "sch-occurrences", "sch-day-detail"].forEach((id) =>
-    $(id).addEventListener("click", handleOccurrenceClick)
+  ["dash-upcoming", "ad-upcoming", "sch-occurrences", "sch-day-detail"].forEach(
+    (id) => $(id).addEventListener("click", handleOccurrenceClick)
   );
 
   $("confirm-form").addEventListener("submit", async (event) => {
@@ -6881,6 +7541,10 @@
     window.scrollTo(0, 0);
   });
   $("dash-all-scheduled").addEventListener("click", () => {
+    switchView("scheduled");
+    window.scrollTo(0, 0);
+  });
+  $("ad-all-scheduled").addEventListener("click", () => {
     switchView("scheduled");
     window.scrollTo(0, 0);
   });
@@ -7187,7 +7851,7 @@
     const s = state.scheduled;
     s.month = shiftMonth(s.month, delta);
     s.selectedDay = s.month === currentMonth() ? todayIso() : "";
-    $("sch-cal-label").textContent = monthLabel(s.month);
+    $("sch-cal-label").textContent = calendarMonthLabel(s.month);
     const request = ++s.request;
     Promise.all([
       loadMonthOccurrences(),
@@ -7253,7 +7917,17 @@
       return;
     }
     const button = event.target.closest("button[data-action]");
-    if (!button) return;
+    if (!button) {
+      const item = event.target.closest("[data-scheduled-id]");
+      if (!item) return;
+      const id = Number(item.dataset.scheduledId);
+      const payment = state.scheduled.payments.find((entry) => entry.id === id);
+      if (!payment) return;
+      runBusy(() => openScheduledDetail(payment), {
+        label: "Chargement…",
+      }).catch(reportError);
+      return;
+    }
     if (button.dataset.action === "tx-menu") {
       const menu = button.parentElement.querySelector(".menu");
       closeTxMenus(menu);
@@ -7292,6 +7966,109 @@
         showToast("Paiement supprimé", "ok");
         await refreshAll();
       }
+    } catch (error) {
+      reportError(error);
+    }
+  });
+
+  $("scheduled-detail-history").addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (!button) return;
+    if (button.dataset.action === "tx-menu") {
+      const menu = button.parentElement.querySelector(".menu");
+      closeTxMenus(menu);
+      menu.hidden = !menu.hidden;
+      button.setAttribute("aria-expanded", String(!menu.hidden));
+      if (!menu.hidden) {
+        const room = window.innerHeight - button.getBoundingClientRect().bottom;
+        menu.classList.toggle("up", room < 190);
+      }
+      return;
+    }
+    closeTxMenus();
+    const payment = scheduledDetailPayment;
+    if (!payment) return;
+    const action = button.dataset.action;
+    if (action === "edit-linked-tx") {
+      const txId = Number(button.dataset.transactionId);
+      if (!txId) return;
+      try {
+        await runBusy(
+          async () => {
+            const tx = await api(`api/transactions/${txId}`);
+            els.scheduledDetailDialog.close();
+            openTransactionDialog(tx);
+          },
+          { button, label: "Chargement…" }
+        );
+      } catch (error) {
+        reportError(error);
+      }
+      return;
+    }
+    if (action !== "restore-occurrence" && action !== "unskip-occurrence") {
+      return;
+    }
+    const dueDate = button.dataset.dueDate;
+    if (!dueDate) return;
+    try {
+      await runBusy(
+        async () => {
+          if (action === "unskip-occurrence") {
+            await api(`api/scheduled/${payment.id}/unskip`, {
+              method: "POST",
+              body: JSON.stringify({ due_date: dueDate }),
+            });
+            showToast("Échéance reprogrammée", "ok");
+          } else {
+            await api(`api/scheduled/${payment.id}/restore`, {
+              method: "POST",
+              body: JSON.stringify({ due_date: dueDate }),
+            });
+            showToast("Échéance confirmée", "ok");
+          }
+          await refreshAll();
+          await openScheduledDetail(payment.id);
+        },
+        {
+          button,
+          label: action === "unskip-occurrence" ? "Reprogrammation…" : "Confirmation…",
+        }
+      );
+    } catch (error) {
+      reportError(error);
+    }
+  });
+
+  $("btn-sch-detail-edit").addEventListener("click", () => {
+    const payment = scheduledDetailPayment;
+    if (!payment) return;
+    els.scheduledDetailDialog.close();
+    if (els.accountScheduledDialog.open) els.accountScheduledDialog.close();
+    openScheduledDialog(payment);
+  });
+
+  $("btn-sch-detail-toggle").addEventListener("click", async () => {
+    const payment = scheduledDetailPayment;
+    if (!payment || payment.finished) return;
+    const button = $("btn-sch-detail-toggle");
+    try {
+      await runBusy(
+        async () => {
+          await api(`api/scheduled/${payment.id}`, {
+            method: "PUT",
+            body: JSON.stringify(
+              schedulePayload(payment, { active: !payment.active })
+            ),
+          });
+          showToast(
+            payment.active ? "Paiement mis en pause" : "Paiement repris"
+          );
+          await refreshAll();
+          await openScheduledDetail(payment.id);
+        },
+        { button, overlay: false }
+      );
     } catch (error) {
       reportError(error);
     }
@@ -7837,6 +8614,7 @@
             return;
           }
           if (status.enabled) startInactivityWatch();
+          await loadPreferences();
           await refreshAll();
         },
         { label: "Chargement…" }

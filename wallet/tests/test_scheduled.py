@@ -168,6 +168,140 @@ def test_skip_moves_on_without_transaction(client, accounts):
     assert client.get(f"/api/accounts/{account['id']}").json()["balance"] == 100
 
 
+def test_scheduled_history_confirm_and_skip(client, accounts):
+    account = accounts("Courant", initial_balance=500)
+    due = iso(-60)
+    payment = make_payment(
+        client,
+        account["id"],
+        start_date=due,
+        max_occurrences=3,
+        amount=100,
+    )
+    # Keep the operation date near the due date so nearest-slot matching stays on
+    # the first occurrence (a far override can land on the next planned date).
+    op_date = iso(-55)
+    assert (
+        client.post(
+            f"/api/scheduled/{payment['id']}/confirm",
+            json={"date": op_date, "amount": 100},
+        ).status_code
+        == 200
+    )
+    assert client.post(f"/api/scheduled/{payment['id']}/skip").status_code == 200
+
+    response = client.get(f"/api/scheduled/{payment['id']}/history")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["payment"]["id"] == payment["id"]
+    assert body["currency"] == "EUR"
+    assert len(body["items"]) == 2
+    statuses = [item["status"] for item in body["items"]]
+    assert statuses.count("confirmed") == 1
+    assert statuses.count("skipped") == 1
+    assert body["total"] == pytest.approx(100)
+    confirmed = next(item for item in body["items"] if item["status"] == "confirmed")
+    assert confirmed["transaction_id"] is not None
+    assert confirmed["amount"] == pytest.approx(100)
+    assert confirmed["due_date"] == due
+    assert confirmed["operation_date"] == op_date
+    assert confirmed["date"] == due
+    skipped = next(item for item in body["items"] if item["status"] == "skipped")
+    assert skipped["operation_date"] is None
+    assert skipped["due_date"] is not None
+
+    # Skip first, then confirm — confirmed row must stay on the later date.
+    other = make_payment(
+        client,
+        account["id"],
+        name="Abonnement",
+        start_date=iso(-60),
+        max_occurrences=3,
+        amount=40,
+    )
+    assert client.post(f"/api/scheduled/{other['id']}/skip").status_code == 200
+    assert client.post(f"/api/scheduled/{other['id']}/confirm").status_code == 200
+    hist = client.get(f"/api/scheduled/{other['id']}/history").json()
+    assert [item["status"] for item in hist["items"]] == ["skipped", "confirmed"]
+    assert hist["total"] == pytest.approx(40)
+
+
+def test_scheduled_unskip_reprograms_occurrence(client, accounts):
+    account = accounts("Courant", initial_balance=500)
+    due = iso(60)
+    payment = make_payment(
+        client,
+        account["id"],
+        start_date=due,
+        max_occurrences=3,
+        amount=50,
+    )
+    assert payment["next_date"] == due
+    assert client.post(f"/api/scheduled/{payment['id']}/skip").status_code == 200
+    skipped = client.get(f"/api/scheduled/{payment['id']}").json()
+    assert skipped["occurrences_done"] == 1
+    assert skipped["next_date"] != due
+
+    response = client.post(
+        f"/api/scheduled/{payment['id']}/unskip",
+        json={"due_date": due},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["occurrences_done"] == 0
+    assert body["next_date"] == due
+
+    hist = client.get(f"/api/scheduled/{payment['id']}/history").json()
+    assert hist["items"] == []
+    assert client.get(f"/api/accounts/{account['id']}").json()["balance"] == 500
+
+
+def test_scheduled_restore_skipped_occurrence(client, accounts):
+    account = accounts("Courant", initial_balance=500)
+    due = iso(-30)
+    payment = make_payment(
+        client,
+        account["id"],
+        start_date=due,
+        max_occurrences=3,
+        amount=75,
+    )
+    assert client.post(f"/api/scheduled/{payment['id']}/skip").status_code == 200
+    hist = client.get(f"/api/scheduled/{payment['id']}/history").json()
+    assert len(hist["items"]) == 1
+    assert hist["items"][0]["status"] == "skipped"
+    assert hist["total"] == 0
+
+    response = client.post(
+        f"/api/scheduled/{payment['id']}/restore",
+        json={"due_date": due},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["transaction"]["date"] == due
+    assert abs(body["transaction"]["amount"]) == pytest.approx(75)
+    assert body["scheduled"]["occurrences_done"] == 1
+
+    hist = client.get(f"/api/scheduled/{payment['id']}/history").json()
+    assert len(hist["items"]) == 1
+    assert hist["items"][0]["status"] == "confirmed"
+    assert hist["items"][0]["due_date"] == due
+    assert hist["items"][0]["operation_date"] == due
+    assert hist["total"] == pytest.approx(75)
+    assert client.get(f"/api/accounts/{account['id']}").json()["balance"] == pytest.approx(
+        425
+    )
+
+    # Already confirmed → rejected.
+    assert (
+        client.post(
+            f"/api/scheduled/{payment['id']}/restore",
+            json={"due_date": due},
+        ).status_code
+        == 400
+    )
+
+
 def test_paused_payment_cannot_be_confirmed_nor_listed(client, accounts):
     account = accounts("Courant")
     payment = make_payment(client, account["id"], active=False)

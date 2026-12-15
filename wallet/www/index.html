@@ -59,6 +59,7 @@
           class="icon-btn"
           id="btn-refresh"
           type="button"
+          hidden
           aria-label="Rafraîchir les totaux"
           title="Rafraîchir les totaux"
         >
@@ -84,6 +85,7 @@
           class="icon-btn icon-btn-primary"
           id="btn-quick-add"
           type="button"
+          hidden
           aria-label="Ajouter une transaction"
           title="Ajouter une transaction"
         >
@@ -308,8 +310,76 @@
                     <circle cx="12" cy="12" r="1.5" fill="currentColor" />
                   </svg>
                 </button>
-                <button class="btn primary" id="ad-add" type="button">
-                  + Ajouter une transaction
+                <button
+                  class="icon-btn icon-btn-small"
+                  id="ad-budgets"
+                  type="button"
+                  aria-label="Budgets"
+                  title="Budgets"
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                    <rect
+                      x="3"
+                      y="4"
+                      width="18"
+                      height="16"
+                      rx="2"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    />
+                    <path
+                      d="M3 10h18M8 4v16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </button>
+                <button
+                  class="icon-btn icon-btn-small"
+                  id="ad-scheduled"
+                  type="button"
+                  aria-label="Paiements planifiés"
+                  title="Paiements planifiés"
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                    <rect
+                      x="3"
+                      y="5"
+                      width="18"
+                      height="16"
+                      rx="2"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    />
+                    <path
+                      d="M3 10h18M8 3v4M16 3v4"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </button>
+                <button
+                  class="icon-btn icon-btn-small icon-btn-primary"
+                  id="ad-add"
+                  type="button"
+                  aria-label="Ajouter une transaction"
+                  title="Ajouter une transaction"
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                    <path
+                      d="M12 5v14M5 12h14"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                    />
+                  </svg>
                 </button>
               </div>
             </div>
@@ -394,6 +464,33 @@
               <div id="ad-summary" class="summary-strip"></div>
             </div>
 
+            <div class="panel" id="ad-upcoming-panel" hidden>
+              <details class="upcoming-details" id="ad-upcoming-details">
+                <summary>
+                  <span class="upcoming-details-title">
+                    À venir
+                    <span id="ad-upcoming-count" class="muted"></span>
+                  </span>
+                  <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                    <path
+                      d="m6 9 6 6 6-6"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </summary>
+                <div class="upcoming-details-actions">
+                  <button class="btn ghost small" id="ad-all-scheduled" type="button">
+                    Tout voir
+                  </button>
+                </div>
+                <div id="ad-upcoming" class="list"></div>
+              </details>
+            </div>
+
             <div class="panel">
               <div class="panel-head">
                 <h2>Transactions du compte</h2>
@@ -473,23 +570,6 @@
                 </button>
               </div>
             </div>
-            </div>
-
-            <div id="account-forecast" hidden>
-              <button class="btn ghost small back-btn" id="af-back" type="button">
-                ‹ Compte
-              </button>
-              <div class="section-head">
-                <div>
-                  <h1>Prévisionnel</h1>
-                  <p class="lede" id="af-subtitle">
-                    Solde projeté sur 6 mois (échéances planifiées et budgets).
-                  </p>
-                </div>
-              </div>
-              <div class="panel">
-                <div id="af-forecast"></div>
-              </div>
             </div>
 
             <div id="account-goals" hidden>
@@ -1377,6 +1457,36 @@
       </div>
     </dialog>
 
+    <dialog id="scheduled-detail-dialog">
+      <div class="tx-detail sch-detail">
+        <div class="tx-detail-head">
+          <button
+            class="btn ghost icon-btn tx-detail-close"
+            type="button"
+            data-close="scheduled-detail-dialog"
+            aria-label="Fermer"
+            title="Fermer"
+          >
+            ×
+          </button>
+          <h2 id="scheduled-detail-title">Détail du paiement planifié</h2>
+        </div>
+        <dl class="tx-detail-facts" id="scheduled-detail-facts"></dl>
+        <div id="scheduled-detail-history" class="sch-detail-history"></div>
+        <div id="scheduled-detail-chart" class="sch-detail-chart"></div>
+        <p class="sch-detail-total" id="scheduled-detail-total" hidden></p>
+        <input type="hidden" id="scheduled-detail-id" />
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" id="btn-sch-detail-toggle">
+            Mettre en pause
+          </button>
+          <button class="btn primary" type="button" id="btn-sch-detail-edit">
+            Modifier
+          </button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="tx-match-scheduled-dialog">
       <form id="tx-match-scheduled-form" method="dialog">
         <h2>Rapprocher d’un paiement planifié</h2>
@@ -1715,6 +1825,57 @@
     </dialog>
 
     <!-- Budget -->
+    <dialog id="account-budgets-dialog">
+      <div class="account-budgets-panel">
+        <h2 id="account-budgets-title">Budgets</h2>
+        <div id="account-budgets-list" class="list account-budgets-list"></div>
+        <div class="dialog-actions">
+          <button
+            class="btn ghost"
+            type="button"
+            data-close="account-budgets-dialog"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="account-scheduled-dialog">
+      <div class="account-scheduled-panel">
+        <h2 id="account-scheduled-title">Paiements planifiés</h2>
+        <div id="account-scheduled-list" class="list account-scheduled-list"></div>
+        <div class="dialog-actions">
+          <button
+            class="btn ghost"
+            type="button"
+            data-close="account-scheduled-dialog"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="account-forecast-dialog">
+      <div class="account-forecast-panel">
+        <h2>Prévisionnel</h2>
+        <p class="hint" id="af-subtitle">
+          Solde projeté sur 6 mois (échéances planifiées et budgets).
+        </p>
+        <div id="af-forecast"></div>
+        <div class="dialog-actions">
+          <button
+            class="btn ghost"
+            type="button"
+            data-close="account-forecast-dialog"
+          >
+            Fermer
+          </button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="budget-dialog">
       <form id="budget-form" method="dialog">
         <h2 id="budget-dialog-title">Nouveau budget</h2>
@@ -1765,6 +1926,13 @@
         <label id="budget-rollover-field" class="check">
           <input id="budget-rollover" type="checkbox" />
           <span>Reporter le reste non dépensé au mois suivant</span>
+        </label>
+
+        <label>
+          Compte
+          <select id="budget-account">
+            <option value="">Tous les comptes (même devise)</option>
+          </select>
         </label>
 
         <div class="field-group">
@@ -1959,6 +2127,18 @@
     <dialog id="settings-dialog">
       <div class="settings">
         <h2>Paramètres</h2>
+        <section class="settings-section">
+          <h3>Période</h3>
+          <p class="hint">
+            Jour de début du mois comptable, appliqué à tous les comptes
+            (tableau de bord, budgets, fiches). 1 = mois calendaire · 28 = du 28
+            au 27.
+          </p>
+          <label>
+            Début de période
+            <select id="settings-period-start-day"></select>
+          </label>
+        </section>
         <section class="settings-section">
           <h3>Interface</h3>
           <p class="hint">Apparence de l’application sur cet appareil.</p>
