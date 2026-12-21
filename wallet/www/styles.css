@@ -1772,6 +1772,29 @@ body.is-locked .toast {
   filter: brightness(1.08);
 }
 
+.ad-add-fab {
+  position: fixed;
+  right: max(1rem, calc((100% - 980px) / 2 + 1rem));
+  bottom: calc(5.4rem + env(safe-area-inset-bottom));
+  z-index: 28;
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: 999px;
+  box-shadow:
+    0 10px 28px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 2px 8px color-mix(in srgb, var(--ink) 18%, transparent);
+  animation: rise 0.22s ease both;
+}
+
+.ad-add-fab[hidden] {
+  display: none !important;
+}
+
+.ad-add-fab:disabled {
+  opacity: 0.55;
+  box-shadow: none;
+}
+
 /* Page de detail d'un compte */
 .item.account-card {
   cursor: pointer;

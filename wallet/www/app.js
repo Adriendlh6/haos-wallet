@@ -1098,6 +1098,7 @@
   function showAccountsOverview() {
     $("accounts-overview").hidden = false;
     $("account-detail").hidden = true;
+    updateAccountAddFab();
   }
 
   function showAccountMain() {
@@ -1106,6 +1107,7 @@
     $("account-main").hidden = false;
     $("account-goals").hidden = true;
     if (els.accountForecastDialog?.open) els.accountForecastDialog.close();
+    updateAccountAddFab();
   }
 
   function closeAccountDetail() {
@@ -1149,7 +1151,9 @@
     $("accounts-overview").hidden = true;
     $("account-detail").hidden = false;
     window.scrollTo(0, 0);
+    updateAccountAddFab();
     await runBusy(() => refreshAccountDetail(), { label: "Chargement du compte…" });
+    updateAccountAddFab();
   }
 
   function accountGoalsForDetail() {
@@ -1238,6 +1242,7 @@
     if (els.accountForecastDialog?.open) els.accountForecastDialog.close();
     $("account-main").hidden = true;
     $("account-goals").hidden = false;
+    updateAccountAddFab();
     window.scrollTo(0, 0);
     state.goals = await api("api/goals");
     renderAccountGoals();
@@ -1731,10 +1736,17 @@
 
     $("ad-archive").textContent = account.archived ? "Réactiver" : "Clôturer";
     const addButton = $("ad-add");
-    addButton.disabled = account.archived;
-    addButton.title = account.archived
+    const addFab = $("ad-add-fab");
+    const addTitle = account.archived
       ? "Compte clôturé : réactivez-le pour ajouter une transaction"
       : "Ajouter une transaction";
+    addButton.disabled = account.archived;
+    addButton.title = addTitle;
+    if (addFab) {
+      addFab.disabled = account.archived;
+      addFab.title = addTitle;
+      addFab.setAttribute("aria-label", addTitle);
+    }
   }
 
   function selectedCreditMode() {
@@ -4359,9 +4371,29 @@
     showAccountMain();
   });
   $("ag-new").addEventListener("click", () => openGoalDialog(null));
-  $("ad-add").addEventListener("click", () =>
-    openTransactionDialog(null, state.accountDetail.id)
-  );
+  const openAccountQuickAdd = () => {
+    if ($("ad-add")?.disabled) return;
+    openTransactionDialog(null, state.accountDetail.id);
+  };
+  $("ad-add").addEventListener("click", openAccountQuickAdd);
+
+  function updateAccountAddFab() {
+    const fab = $("ad-add-fab");
+    const addBtn = $("ad-add");
+    if (!fab || !addBtn) return;
+    const detailOpen = !$("account-detail").hidden;
+    const mainOpen = !$("account-main").hidden;
+    let headerOffscreen = false;
+    if (detailOpen && mainOpen) {
+      const rect = addBtn.getBoundingClientRect();
+      headerOffscreen = rect.bottom <= 0 || rect.top >= window.innerHeight;
+    }
+    fab.hidden = !(detailOpen && mainOpen && headerOffscreen);
+  }
+
+  window.addEventListener("scroll", updateAccountAddFab, { passive: true });
+  window.addEventListener("resize", updateAccountAddFab);
+  $("ad-add-fab").addEventListener("click", openAccountQuickAdd);
   $("ad-budgets").addEventListener("click", () => {
     runBusy(() => openAccountBudgetsDialog(), {
       label: "Chargement…",
