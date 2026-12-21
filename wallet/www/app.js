@@ -4,7 +4,33 @@
     epargne: "Épargne",
     credit: "Carte de crédit",
     pret: "Prêt / emprunt",
+    crypto: "Crypto",
     autre: "Autre",
+  };
+  const CRYPTO_CHAIN_LABELS = {
+    bitcoin: "Bitcoin",
+    ethereum: "Ethereum",
+    solana: "Solana",
+    base: "Base",
+    arbitrum: "Arbitrum",
+    optimism: "Optimism",
+    polygon: "Polygon",
+    bsc: "BNB Chain",
+  };
+  const CRYPTO_CHAIN_FAMILY = {
+    bitcoin: "bitcoin",
+    ethereum: "evm",
+    solana: "solana",
+    base: "evm",
+    arbitrum: "evm",
+    optimism: "evm",
+    polygon: "evm",
+    bsc: "evm",
+  };
+  const CRYPTO_ADDRESS_PLACEHOLDERS = {
+    bitcoin: "bc1…",
+    evm: "0x…",
+    solana: "Adresse Solana",
   };
   const PAGE_SIZE = 50;
   const MAX_LABELS = 5;
@@ -864,7 +890,7 @@
       if (account.type === "courant") {
         row.liquidite += balance;
         row.hasLiquidite = true;
-      } else if (account.type === "epargne") {
+      } else if (account.type === "epargne" || account.type === "crypto") {
         row.epargne += balance;
         row.hasEpargne = true;
       } else if (account.type === "credit" || account.type === "pret") {
@@ -922,6 +948,16 @@
       } else {
         meta.push("Capital restant");
       }
+    } else if (account.type === "crypto") {
+      amountHtml = `<div class="item-amount">${money(account.balance, account.currency)}</div>`;
+      const addrCount = Array.isArray(account.crypto_addresses)
+        ? account.crypto_addresses.length
+        : 0;
+      meta.push(
+        addrCount === 0
+          ? "Aucune adresse"
+          : `${addrCount} adresse${addrCount > 1 ? "s" : ""}`
+      );
     } else {
       amountHtml = `<div class="item-amount${account.balance < 0 ? " expense" : ""}">${money(account.balance, account.currency)}</div>`;
       if (account.overdraft_limit > 0) {
@@ -1373,6 +1409,242 @@
     return parts.join("");
   }
 
+  function formatCryptoAmount(amount) {
+    const value = Number(amount) || 0;
+    if (value === 0) return "0";
+    if (Math.abs(value) >= 1) {
+      return value.toLocaleString("fr-FR", {
+        maximumFractionDigits: 8,
+      });
+    }
+    return value.toLocaleString("fr-FR", {
+      maximumSignificantDigits: 8,
+    });
+  }
+
+  function truncateAddress(address) {
+    const text = String(address || "");
+    if (text.length <= 16) return text;
+    return `${text.slice(0, 8)}…${text.slice(-6)}`;
+  }
+
+  function cryptoSyncedMeta(syncedAt) {
+    if (!syncedAt) return "Jamais actualisé";
+    const day = formatDate(String(syncedAt).slice(0, 10));
+    const time =
+      String(syncedAt).length > 10
+        ? ` · ${escapeHtml(String(syncedAt).slice(11, 16))} UTC`
+        : "";
+    return `Dernière maj. ${day}${time}`;
+  }
+
+  function renderCryptoAddresses(account) {
+    const node = $("ad-crypto-addresses");
+    if (!node) return;
+    if (account.type !== "crypto") {
+      node.hidden = true;
+      node.innerHTML = "";
+      return;
+    }
+    const addresses = Array.isArray(account.crypto_addresses)
+      ? account.crypto_addresses
+      : [];
+    const rows =
+      addresses.length === 0
+        ? `<p class="empty">Aucune adresse. Ajoutez une adresse publique pour suivre le solde.</p>`
+        : addresses
+            .map((entry) => {
+              const chainLabel =
+                CRYPTO_CHAIN_LABELS[entry.chain] || escapeHtml(entry.chain || "—");
+              const title = entry.label
+                ? escapeHtml(entry.label)
+                : escapeHtml(truncateAddress(entry.address));
+              const meta = [
+                chainLabel,
+                entry.label ? escapeHtml(truncateAddress(entry.address)) : null,
+                cryptoSyncedMeta(entry.synced_at),
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return `<article class="item" data-crypto-address-id="${entry.id}">
+            <div>
+              <p class="item-title">${title}</p>
+              <p class="item-meta">${meta}</p>
+            </div>
+            <div class="item-side">
+              <div class="item-amount">${money(entry.balance, account.currency)}</div>
+              <div class="item-actions">
+                <button class="btn ghost small" type="button" data-crypto-edit="${entry.id}">Modifier</button>
+                <button class="btn ghost small danger" type="button" data-crypto-delete="${entry.id}">Supprimer</button>
+              </div>
+            </div>
+          </article>`;
+            })
+            .join("");
+    node.hidden = false;
+    node.innerHTML = `
+      <div class="panel-head" style="padding:0;margin-bottom:0.75rem">
+        <h3 class="group-title">Adresses</h3>
+        <button class="btn ghost small" id="ad-crypto-add" type="button" ${
+          account.archived ? "disabled" : ""
+        }>
+          Ajouter une adresse
+        </button>
+      </div>
+      <div class="list">${rows}</div>`;
+    const addBtn = $("ad-crypto-add");
+    if (addBtn) {
+      addBtn.onclick = () => openCryptoAddressDialog(null);
+    }
+    node.querySelectorAll("[data-crypto-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = Number(btn.getAttribute("data-crypto-edit"));
+        const entry = addresses.find((row) => row.id === id);
+        if (entry) openCryptoAddressDialog(entry);
+      });
+    });
+    node.querySelectorAll("[data-crypto-delete]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = Number(btn.getAttribute("data-crypto-delete"));
+        deleteCryptoAddress(account.id, id);
+      });
+    });
+  }
+
+  function renderCryptoHoldings(account) {
+    const node = $("ad-crypto-holdings");
+    if (!node) return;
+    if (account.type !== "crypto") {
+      node.hidden = true;
+      node.innerHTML = "";
+      return;
+    }
+    const holdings = Array.isArray(account.crypto_holdings)
+      ? account.crypto_holdings
+      : [];
+    const addresses = Array.isArray(account.crypto_addresses)
+      ? account.crypto_addresses
+      : [];
+    const syncedMeta = cryptoSyncedMeta(account.crypto_synced_at);
+    const rows =
+      holdings.length === 0
+        ? `<p class="empty">${
+            addresses.length
+              ? "Aucun avoir. Actualisez le solde pour lire les chaînes."
+              : "Ajoutez une adresse pour voir les avoirs."
+          }</p>`
+        : holdings
+            .map((row) => {
+              const value =
+                row.value != null
+                  ? money(row.value, account.currency)
+                  : "—";
+              return `<article class="item">
+            <div>
+              <p class="item-title">${escapeHtml(row.symbol || "?")}</p>
+              <p class="item-meta">${escapeHtml(formatCryptoAmount(row.amount))}</p>
+            </div>
+            <div class="item-amount">${escapeHtml(value)}</div>
+          </article>`;
+            })
+            .join("");
+    node.hidden = false;
+    node.innerHTML = `
+      <div class="panel-head" style="padding:0;margin-bottom:0.75rem">
+        <h3 class="group-title">Avoirs du portefeuille</h3>
+        <button class="btn ghost small" id="ad-crypto-refresh" type="button" ${
+          !addresses.length || account.archived ? "disabled" : ""
+        }>
+          Actualiser le solde
+        </button>
+      </div>
+      <p class="item-meta">${syncedMeta}</p>
+      <div class="list">${rows}</div>`;
+    const refreshBtn = $("ad-crypto-refresh");
+    if (refreshBtn) {
+      refreshBtn.onclick = () => refreshCryptoBalance(account.id);
+    }
+  }
+
+  function openCryptoAddressDialog(entry) {
+    const dialog = $("crypto-address-dialog");
+    if (!dialog) return;
+    $("crypto-address-dialog-title").textContent = entry
+      ? "Modifier l’adresse"
+      : "Ajouter une adresse";
+    $("crypto-address-id").value = entry ? entry.id : "";
+    $("crypto-address-label").value = entry ? entry.label || "" : "";
+    $("crypto-address-chain").value = entry ? entry.chain : "bitcoin";
+    $("crypto-address-value").value = entry ? entry.address : "";
+    updateCryptoAddressDialogUi();
+    dialog.showModal();
+  }
+
+  function updateCryptoAddressDialogUi() {
+    const chain = $("crypto-address-chain")?.value || "bitcoin";
+    const family = CRYPTO_CHAIN_FAMILY[chain] || "evm";
+    const input = $("crypto-address-value");
+    if (input) {
+      input.placeholder = CRYPTO_ADDRESS_PLACEHOLDERS[family] || "Adresse publique";
+    }
+    const hint = $("crypto-address-hint");
+    if (!hint) return;
+    if (family === "bitcoin") {
+      hint.textContent =
+        "Watch-only : aucune clé privée. Solde BTC lu sur Bitcoin.";
+    } else if (family === "solana") {
+      hint.textContent =
+        "Watch-only : aucune clé privée. Solde SOL + USDC / USDT.";
+    } else if (chain === "ethereum") {
+      hint.textContent =
+        "Watch-only : ETH + USDT / USDC / DAI / WETH. Une adresse 0x… n’a pas le même solde selon la chaîne.";
+    } else {
+      hint.textContent =
+        "Watch-only : natif + USDC / USDT. Choisissez la bonne chaîne pour cette adresse 0x….";
+    }
+  }
+
+  async function refreshCryptoBalance(accountId) {
+    try {
+      await runBusy(async () => {
+        const updated = await api(`api/accounts/${accountId}/crypto/refresh`, {
+          method: "POST",
+        });
+        const index = state.accounts.findIndex((entry) => entry.id === accountId);
+        if (index >= 0) state.accounts[index] = updated;
+        else state.accounts.push(updated);
+        showToast("Solde crypto actualisé", "ok");
+        if (state.accountDetail.id === accountId) {
+          renderAccountHeader(updated);
+        }
+        renderAccounts();
+      });
+    } catch (error) {
+      showToast(error.message || "Actualisation impossible", "error");
+    }
+  }
+
+  async function deleteCryptoAddress(accountId, addressId) {
+    if (!confirm("Supprimer cette adresse du portefeuille ?")) return;
+    try {
+      await runBusy(async () => {
+        await api(`api/accounts/${accountId}/crypto/addresses/${addressId}`, {
+          method: "DELETE",
+        });
+        const updated = await api(`api/accounts/${accountId}`);
+        const index = state.accounts.findIndex((entry) => entry.id === accountId);
+        if (index >= 0) state.accounts[index] = updated;
+        showToast("Adresse supprimée", "ok");
+        if (state.accountDetail.id === accountId) {
+          renderAccountHeader(updated);
+        }
+        renderAccounts();
+      });
+    } catch (error) {
+      showToast(error.message || "Suppression impossible", "error");
+    }
+  }
+
   function renderLinkedDebts(account) {
     const node = $("ad-linked-debts");
     if (account.type !== "pret" || !account.linked_debts || !account.linked_debts.length) {
@@ -1589,9 +1861,20 @@
     }
     $("ad-gauge").innerHTML = accountGaugeHtml(account);
     $("ad-month-panel").hidden =
-      account.type === "pret" || account.type === "credit";
+      account.type === "pret" ||
+      account.type === "credit" ||
+      account.type === "crypto";
     $("ad-goal").hidden = account.type !== "epargne";
     $("ad-budgets").hidden = account.type !== "courant";
+    if ($("ad-forecast")) {
+      $("ad-forecast").hidden = account.type === "crypto";
+    }
+    if ($("ad-stats")) {
+      $("ad-stats").hidden = account.type === "crypto";
+    }
+    if ($("ad-scheduled")) {
+      $("ad-scheduled").hidden = account.type === "crypto";
+    }
     const loanActions = $("ad-loan-actions");
     const repayDebt = primaryLinkedLoanDebt(account);
     const isRevolvingCard =
@@ -1634,6 +1917,8 @@
     $("ad-schedule-card-check").hidden = !cardLinked;
     renderLoanSchedule(account);
     renderLinkedDebts(account);
+    renderCryptoAddresses(account);
+    renderCryptoHoldings(account);
 
     const state_ = [account.archived ? "Clôturé" : "Actif"];
     if (account.excluded) state_.push("Hors analyse");
@@ -1641,9 +1926,32 @@
       ["Banque", account.bank_name ? escapeHtml(account.bank_name) : "—"],
       ["Type", TYPE_LABELS[account.type] || escapeHtml(account.type)],
       ["Devise", escapeHtml(account.currency)],
-      ["Solde initial", money(account.initial_balance, account.currency)],
     ];
-    if (account.type === "credit") {
+    if (account.type !== "crypto") {
+      facts.push([
+        "Solde initial",
+        money(account.initial_balance, account.currency),
+      ]);
+    }
+    if (account.type === "crypto") {
+      const addrCount = Array.isArray(account.crypto_addresses)
+        ? account.crypto_addresses.length
+        : 0;
+      facts.push([
+        "Adresses",
+        addrCount === 0
+          ? "Aucune"
+          : `${addrCount} adresse${addrCount > 1 ? "s" : ""}`,
+      ]);
+      facts.push([
+        "Dernière maj.",
+        account.crypto_synced_at
+          ? escapeHtml(
+              String(account.crypto_synced_at).replace("T", " ").replace("Z", " UTC")
+            )
+          : "Jamais",
+      ]);
+    } else if (account.type === "credit") {
       facts.push([
         "Mode",
         account.credit_mode === "differe" ? "Débit différé" : "Crédit renouvelable",
@@ -1712,7 +2020,7 @@
           money(account.linked_remaining, account.currency),
         ]);
       }
-    } else {
+    } else if (account.type !== "crypto") {
       facts.push([
         "Découvert autorisé",
         account.overdraft_limit > 0
@@ -1737,13 +2045,18 @@
     $("ad-archive").textContent = account.archived ? "Réactiver" : "Clôturer";
     const addButton = $("ad-add");
     const addFab = $("ad-add-fab");
-    const addTitle = account.archived
-      ? "Compte clôturé : réactivez-le pour ajouter une transaction"
-      : "Ajouter une transaction";
-    addButton.disabled = account.archived;
+    const cryptoLocked = account.type === "crypto";
+    const addTitle = cryptoLocked
+      ? "Compte crypto en lecture seule (pas d’écritures locales)"
+      : account.archived
+        ? "Compte clôturé : réactivez-le pour ajouter une transaction"
+        : "Ajouter une transaction";
+    addButton.disabled = account.archived || cryptoLocked;
+    addButton.hidden = cryptoLocked;
     addButton.title = addTitle;
     if (addFab) {
-      addFab.disabled = account.archived;
+      addFab.disabled = account.archived || cryptoLocked;
+      addFab.hidden = cryptoLocked;
       addFab.title = addTitle;
       addFab.setAttribute("aria-label", addTitle);
     }
@@ -1762,16 +2075,19 @@
     const maxField = $("account-max-balance-field");
     const loanFields = $("account-loan-fields");
     const creditFields = $("account-credit-fields");
+    const cryptoFields = $("account-crypto-fields");
     const renouvFields = $("account-credit-renouvelable-fields");
     const differeFields = $("account-credit-differe-fields");
     const payField = $("account-card-payment-field");
     const initialField = $("account-initial-balance-field");
     const isLoan = type === "pret";
     const isCredit = type === "credit";
+    const isCrypto = type === "crypto";
     const mode = selectedCreditMode();
     loanFields.hidden = !isLoan;
     creditFields.hidden = !isCredit;
-    initialField.hidden = isLoan;
+    cryptoFields.hidden = !isCrypto;
+    initialField.hidden = isLoan || isCrypto;
     $("account-loan-principal").required = isLoan;
     const needDiffere = isCredit && mode === "differe";
     const needRenouv = isCredit && mode === "renouvelable";
@@ -1784,7 +2100,7 @@
     $("account-credit-monthly").required = needRenouv;
     $("account-credit-start").required = needRenouv;
     if (maxField) {
-      maxField.hidden = needRenouv;
+      maxField.hidden = needRenouv || isCrypto;
     }
     if (isCredit) {
       hint.hidden = false;
@@ -1805,6 +2121,12 @@
       overdraftField.hidden = true;
       maxLabel.textContent = "Montant maximum";
       if (maxField) maxField.hidden = false;
+    } else if (isCrypto) {
+      hint.hidden = false;
+      hint.textContent =
+        "Portefeuille crypto : ajoutez ensuite les adresses publiques depuis la fiche.";
+      overdraftField.hidden = true;
+      maxLabel.textContent = "Montant maximum";
     } else {
       hint.hidden = true;
       hint.textContent = "";
@@ -2407,7 +2729,11 @@
   // the edited transaction already belongs to.
   function usableAccounts(keepIds) {
     const keep = new Set((keepIds || []).filter((id) => id != null));
-    return state.accounts.filter((account) => !account.archived || keep.has(account.id));
+    return state.accounts.filter(
+      (account) =>
+        (keep.has(account.id) || account.type !== "crypto") &&
+        (!account.archived || keep.has(account.id))
+    );
   }
 
   function accountOptionsHtml(accounts) {
@@ -3707,6 +4033,49 @@
 
   $("btn-new-account").addEventListener("click", () => openAccountDialog(null));
   $("account-type").addEventListener("change", updateAccountFormForType);
+  $("crypto-address-chain")?.addEventListener("change", updateCryptoAddressDialogUi);
+  $("crypto-address-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const account = detailAccount();
+    if (!account || account.type !== "crypto") return;
+    const addressId = $("crypto-address-id").value;
+    const payload = {
+      label: $("crypto-address-label").value.trim(),
+      chain: $("crypto-address-chain").value,
+      address: $("crypto-address-value").value.trim(),
+    };
+    const submitBtn =
+      event.submitter ||
+      $("crypto-address-form").querySelector('button[type="submit"]');
+    try {
+      await runBusy(
+        async () => {
+          if (addressId) {
+            await api(
+              `api/accounts/${account.id}/crypto/addresses/${addressId}`,
+              { method: "PUT", body: JSON.stringify(payload) }
+            );
+            showToast("Adresse mise à jour", "ok");
+          } else {
+            await api(`api/accounts/${account.id}/crypto/addresses`, {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            showToast("Adresse ajoutée", "ok");
+          }
+          $("crypto-address-dialog").close();
+          const updated = await api(`api/accounts/${account.id}`);
+          const index = state.accounts.findIndex((entry) => entry.id === account.id);
+          if (index >= 0) state.accounts[index] = updated;
+          renderAccountHeader(updated);
+          renderAccounts();
+        },
+        { button: submitBtn, label: "Enregistrement…" }
+      );
+    } catch (error) {
+      reportError(error);
+    }
+  });
   document.querySelectorAll('input[name="account-credit-mode"]').forEach((radio) => {
     radio.addEventListener("change", updateAccountFormForType);
   });
@@ -4047,6 +4416,11 @@
       payload.loan_payment_account_id = payAccount ? Number(payAccount) : null;
       payload.initial_balance = -Math.abs(principal);
     }
+    if (type === "crypto") {
+      payload.initial_balance = 0;
+      payload.overdraft_limit = 0;
+      payload.max_balance = null;
+    }
     const accountSubmit =
       event.submitter || els.accountForm.querySelector('button[type="submit"]');
     try {
@@ -4383,12 +4757,13 @@
     if (!fab || !addBtn) return;
     const detailOpen = !$("account-detail").hidden;
     const mainOpen = !$("account-main").hidden;
+    const addAllowed = !addBtn.hidden && !addBtn.disabled;
     let headerOffscreen = false;
-    if (detailOpen && mainOpen) {
+    if (detailOpen && mainOpen && addAllowed) {
       const rect = addBtn.getBoundingClientRect();
       headerOffscreen = rect.bottom <= 0 || rect.top >= window.innerHeight;
     }
-    fab.hidden = !(detailOpen && mainOpen && headerOffscreen);
+    fab.hidden = !(detailOpen && mainOpen && addAllowed && headerOffscreen);
   }
 
   window.addEventListener("scroll", updateAccountAddFab, { passive: true });
@@ -7399,6 +7774,13 @@
     const fold = $("ad-upcoming-details");
     if (!panel || !list) return;
     if (detail.id === null) {
+      panel.hidden = true;
+      list.innerHTML = "";
+      if (count) count.textContent = "";
+      return;
+    }
+    const detailAccountRow = detailAccount();
+    if (detailAccountRow && detailAccountRow.type === "crypto") {
       panel.hidden = true;
       list.innerHTML = "";
       if (count) count.textContent = "";

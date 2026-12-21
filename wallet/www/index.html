@@ -434,6 +434,8 @@
               </div>
               <div id="ad-loan-schedule" class="loan-schedule" hidden></div>
               <div id="ad-linked-debts" class="linked-debts" hidden></div>
+              <div id="ad-crypto-addresses" class="crypto-addresses" hidden></div>
+              <div id="ad-crypto-holdings" class="crypto-holdings" hidden></div>
               <details class="facts-details" id="ad-facts-details">
                 <summary>
                   <span>Détails du compte</span>
@@ -1183,10 +1185,17 @@
             <option value="epargne">Épargne</option>
             <option value="credit">Carte de crédit</option>
             <option value="pret">Prêt / emprunt</option>
+            <option value="crypto">Crypto</option>
             <option value="autre">Autre</option>
           </select>
         </label>
         <p class="hint" id="account-type-hint" hidden></p>
+        <div id="account-crypto-fields" hidden>
+          <p class="hint" id="account-crypto-hint">
+            Portefeuille watch-only : créez-le d’abord, puis ajoutez les adresses
+            publiques (multi-chaînes) depuis sa fiche. Aucune clé privée.
+          </p>
+        </div>
         <div id="account-credit-fields" hidden>
           <div class="seg seg-2" role="radiogroup" aria-label="Mode de la carte">
             <label class="seg-option">
@@ -1399,6 +1408,51 @@
         </details>
         <div class="dialog-actions">
           <button class="btn ghost" type="button" data-close="account-dialog">
+            Annuler
+          </button>
+          <button class="btn primary" type="submit">Enregistrer</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="crypto-address-dialog">
+      <form id="crypto-address-form" method="dialog">
+        <h2 id="crypto-address-dialog-title">Ajouter une adresse</h2>
+        <input type="hidden" id="crypto-address-id" />
+        <label>
+          Libellé (optionnel)
+          <input id="crypto-address-label" maxlength="60" placeholder="Ex. Ledger, Trust…" />
+        </label>
+        <label>
+          Chaîne
+          <select id="crypto-address-chain">
+            <option value="bitcoin">Bitcoin</option>
+            <option value="ethereum">Ethereum</option>
+            <option value="solana">Solana</option>
+            <option value="base">Base</option>
+            <option value="arbitrum">Arbitrum</option>
+            <option value="optimism">Optimism</option>
+            <option value="polygon">Polygon</option>
+            <option value="bsc">BNB Chain</option>
+          </select>
+        </label>
+        <label>
+          Adresse publique
+          <input
+            id="crypto-address-value"
+            maxlength="120"
+            placeholder="bc1…"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          />
+        </label>
+        <p class="hint" id="crypto-address-hint">
+          Watch-only : aucune clé privée. Une adresse 0x… n’a pas le même solde selon la
+          chaîne.
+        </p>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" data-close="crypto-address-dialog">
             Annuler
           </button>
           <button class="btn primary" type="submit">Enregistrer</button>

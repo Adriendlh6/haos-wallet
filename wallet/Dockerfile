@@ -5,7 +5,8 @@ RUN apk add --no-cache python3 py3-pip \
     && python3 -m pip install --no-cache-dir --break-system-packages \
         fastapi==0.115.6 \
         uvicorn==0.34.0 \
-        aiosqlite==0.20.0
+        aiosqlite==0.20.0 \
+        httpx==0.28.1
 
 WORKDIR /opt/wallet
 

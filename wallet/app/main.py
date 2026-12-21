@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import calendar
 import re
 import sqlite3
@@ -23,7 +24,7 @@ from pydantic import (
     model_validator,
 )
 
-from . import auth, csv_io, db, loan_schedule, setup_analyze, spaces
+from . import auth, crypto, csv_io, db, loan_schedule, setup_analyze, spaces
 
 WWW_DIR = Path(__file__).resolve().parent.parent / "www"
 
@@ -50,6 +51,18 @@ BACKUP_TABLES = [
     "debts",
     "debt_payments",
     "app_settings",
+    "crypto_addresses",
+]
+
+CryptoChain = Literal[
+    "bitcoin",
+    "ethereum",
+    "solana",
+    "base",
+    "arbitrum",
+    "optimism",
+    "polygon",
+    "bsc",
 ]
 
 
@@ -61,7 +74,7 @@ BACKUP_TABLES = [
 class AccountCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     bank_name: str = Field(default="", max_length=120)
-    type: Literal["courant", "epargne", "credit", "pret", "autre"] = "courant"
+    type: Literal["courant", "epargne", "credit", "pret", "autre", "crypto"] = "courant"
     currency: str = Field(default="EUR", min_length=1, max_length=8)
     initial_balance: float = 0
     overdraft_limit: float = Field(default=0, ge=0)
@@ -85,6 +98,9 @@ class AccountCreate(BaseModel):
     loan_first_payment: float | None = Field(default=None, gt=0)
     loan_start_date: str | None = Field(default=None, pattern=DATE_PATTERN)
     loan_payment_account_id: int | None = None
+    # Legacy fields ignored for new crypto portfolios (addresses are separate).
+    crypto_chain: CryptoChain | None = None
+    crypto_address: str | None = Field(default=None, max_length=120)
 
     @field_validator("loan_due_date", "loan_start_date")
     @classmethod
@@ -104,6 +120,16 @@ class AccountCreate(BaseModel):
 
     @model_validator(mode="after")
     def _loan_defaults(self) -> "AccountCreate":
+        if self.type == "crypto":
+            self.credit_mode = "renouvelable"
+            self.card_payment_account_id = None
+            self.card_settle_day = None
+            self.initial_balance = 0
+            self.crypto_chain = None
+            self.crypto_address = None
+            return self
+        self.crypto_chain = None
+        self.crypto_address = None
         if self.type == "credit":
             if self.credit_mode == "differe":
                 if self.card_payment_account_id is None:
@@ -165,7 +191,7 @@ class AccountCreate(BaseModel):
 class AccountUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     bank_name: str | None = Field(default=None, max_length=120)
-    type: Literal["courant", "epargne", "credit", "pret", "autre"] | None = None
+    type: Literal["courant", "epargne", "credit", "pret", "autre", "crypto"] | None = None
     currency: str | None = Field(default=None, min_length=1, max_length=8)
     initial_balance: float | None = None
     overdraft_limit: float | None = Field(default=None, ge=0)
@@ -188,6 +214,8 @@ class AccountUpdate(BaseModel):
     loan_first_payment: float | None = Field(default=None, gt=0)
     loan_start_date: str | None = Field(default=None, pattern=DATE_PATTERN)
     loan_payment_account_id: int | None = None
+    crypto_chain: CryptoChain | None = None
+    crypto_address: str | None = Field(default=None, max_length=120)
 
     @field_validator("loan_due_date", "loan_start_date")
     @classmethod
@@ -203,6 +231,28 @@ class AccountUpdate(BaseModel):
     @field_validator("loan_counterparty")
     @classmethod
     def _loan_party(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+
+class CryptoAddressIn(BaseModel):
+    chain: CryptoChain
+    address: str = Field(min_length=1, max_length=120)
+    label: str = Field(default="", max_length=60)
+
+    @field_validator("label")
+    @classmethod
+    def _label(cls, value: str) -> str:
+        return value.strip()
+
+
+class CryptoAddressUpdate(BaseModel):
+    chain: CryptoChain | None = None
+    address: str | None = Field(default=None, min_length=1, max_length=120)
+    label: str | None = Field(default=None, max_length=60)
+
+    @field_validator("label")
+    @classmethod
+    def _label(cls, value: str | None) -> str | None:
         return value.strip() if value is not None else None
 
 
@@ -352,7 +402,7 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="HA Finances", version="1.18.13")
+app = FastAPI(title="HA Finances", version="1.22.0")
 # Last added = outermost. Request order: Normalize → Space → Auth → routes.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(SpaceMiddleware)
@@ -634,14 +684,52 @@ async def account_balance(conn: Any, account_id: int, initial_balance: float) ->
     return float(initial_balance) + float(row["total"])
 
 
+def shape_crypto_address(row: Any) -> dict[str, Any]:
+    data = dict(row)
+    return {
+        "id": data["id"],
+        "account_id": data["account_id"],
+        "label": data.get("label") or "",
+        "chain": data["chain"],
+        "address": data["address"],
+        "holdings": crypto.holdings_from_json(data.get("holdings")),
+        "balance": float(data.get("balance") or 0),
+        "synced_at": data.get("synced_at"),
+        "created_at": data.get("created_at"),
+        "updated_at": data.get("updated_at"),
+    }
+
+
+async def fetch_crypto_addresses(conn: Any, account_id: int) -> list[dict[str, Any]]:
+    cursor = await conn.execute(
+        """
+        SELECT *
+        FROM crypto_addresses
+        WHERE account_id = ?
+        ORDER BY id ASC
+        """,
+        (account_id,),
+    )
+    return [shape_crypto_address(row) for row in await cursor.fetchall()]
+
+
 async def enrich_account(conn: Any, row: Any) -> dict[str, Any]:
     account = db.row_to_dict(row)
     assert account is not None
     account["excluded"] = bool(account["excluded"])
     account["archived"] = bool(account["archived"])
-    account["balance"] = await account_balance(
-        conn, account["id"], account["initial_balance"]
+    account["crypto_holdings"] = crypto.holdings_from_json(
+        account.get("crypto_holdings")
     )
+    account["crypto_balance"] = float(account.get("crypto_balance") or 0)
+    account["crypto_addresses"] = []
+    if account["type"] == "crypto":
+        account["crypto_addresses"] = await fetch_crypto_addresses(conn, account["id"])
+        account["balance"] = account["crypto_balance"]
+    else:
+        account["balance"] = await account_balance(
+            conn, account["id"], account["initial_balance"]
+        )
     # Credit/loan view: signed balance stays the source of truth; owed is the
     # positive amount still due (purchases/drawdowns drive the balance down).
     owed = max(0.0, -float(account["balance"]))
@@ -1041,8 +1129,9 @@ async def create_account(payload: AccountCreate) -> dict[str, Any]:
             INSERT INTO accounts
                 (name, bank_name, type, currency, initial_balance, overdraft_limit,
                  max_balance, excluded, archived, color, notes,
-                 credit_mode, card_payment_account_id, card_settle_day)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 credit_mode, card_payment_account_id, card_settle_day,
+                 crypto_chain, crypto_address, crypto_holdings, crypto_balance)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.name.strip(),
@@ -1059,6 +1148,10 @@ async def create_account(payload: AccountCreate) -> dict[str, Any]:
                 payload.credit_mode if payload.type == "credit" else "renouvelable",
                 payload.card_payment_account_id if payload.type == "credit" else None,
                 payload.card_settle_day if payload.type == "credit" else None,
+                None,
+                None,
+                "[]",
+                0.0,
             ),
         )
         account_id = cursor.lastrowid
@@ -1120,6 +1213,121 @@ async def create_account(payload: AccountCreate) -> dict[str, Any]:
         return await enrich_account(conn, row)
 
 
+async def require_crypto_account(conn: Any, account_id: int) -> Any:
+    cursor = await conn.execute(
+        "SELECT * FROM accounts WHERE id = ?", (account_id,)
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Compte introuvable")
+    if row["type"] != "crypto":
+        raise HTTPException(
+            status_code=400, detail="Ce compte n’est pas un portefeuille crypto"
+        )
+    return row
+
+
+async def recompute_crypto_portfolio(conn: Any, account_id: int) -> None:
+    """Aggregate address caches onto the parent crypto account."""
+    cursor = await conn.execute(
+        """
+        SELECT holdings, balance, synced_at
+        FROM crypto_addresses
+        WHERE account_id = ?
+        ORDER BY id ASC
+        """,
+        (account_id,),
+    )
+    rows = await cursor.fetchall()
+    holdings_lists = [crypto.holdings_from_json(row["holdings"]) for row in rows]
+    merged, total = crypto.aggregate_holdings(holdings_lists)
+    synced_at = None
+    for row in rows:
+        stamp = row["synced_at"]
+        if stamp and (synced_at is None or stamp > synced_at):
+            synced_at = stamp
+    await conn.execute(
+        """
+        UPDATE accounts
+        SET crypto_holdings = ?, crypto_balance = ?, crypto_synced_at = ?,
+            crypto_chain = NULL, crypto_address = NULL,
+            updated_at = datetime('now')
+        WHERE id = ?
+        """,
+        (crypto.holdings_to_json(merged), float(total), synced_at, account_id),
+    )
+
+
+async def apply_crypto_refresh(conn: Any, account_id: int) -> dict[str, Any]:
+    """Fetch on-chain balances for every address and refresh the portfolio cache."""
+    account = await require_crypto_account(conn, account_id)
+    cursor = await conn.execute(
+        """
+        SELECT * FROM crypto_addresses
+        WHERE account_id = ?
+        ORDER BY id ASC
+        """,
+        (account_id,),
+    )
+    addresses = await cursor.fetchall()
+    if not addresses:
+        await conn.execute(
+            """
+            UPDATE accounts
+            SET crypto_holdings = '[]', crypto_balance = 0, crypto_synced_at = NULL,
+                crypto_chain = NULL, crypto_address = NULL,
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (account_id,),
+        )
+        cursor = await conn.execute(
+            "SELECT * FROM accounts WHERE id = ?", (account_id,)
+        )
+        return await enrich_account(conn, await cursor.fetchone())
+
+    currency = account["currency"] or "EUR"
+    errors: list[str] = []
+    for row in addresses:
+        try:
+            snapshot = await asyncio.to_thread(
+                crypto.fetch_holdings,
+                row["chain"],
+                row["address"],
+                currency,
+            )
+        except crypto.CryptoError as exc:
+            errors.append(f"{row['chain']}: {exc}")
+            continue
+        synced_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        await conn.execute(
+            """
+            UPDATE crypto_addresses
+            SET chain = ?, address = ?, holdings = ?, balance = ?, synced_at = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (
+                snapshot["chain"],
+                snapshot["address"],
+                crypto.holdings_to_json(snapshot["holdings"]),
+                float(snapshot["fiat_balance"]),
+                synced_at,
+                row["id"],
+            ),
+        )
+    await recompute_crypto_portfolio(conn, account_id)
+    if errors and len(errors) == len(addresses):
+        raise HTTPException(
+            status_code=502,
+            detail="Actualisation impossible : " + " · ".join(errors[:3]),
+        )
+    cursor = await conn.execute(
+        "SELECT * FROM accounts WHERE id = ?", (account_id,)
+    )
+    return await enrich_account(conn, await cursor.fetchone())
+
+
 @app.get("/api/accounts/{account_id}")
 async def get_account(account_id: int) -> dict[str, Any]:
     async with db.get_connection() as conn:
@@ -1130,6 +1338,180 @@ async def get_account(account_id: int) -> dict[str, Any]:
         if row is None:
             raise HTTPException(status_code=404, detail="Compte introuvable")
         return await enrich_account(conn, row)
+
+
+@app.post("/api/accounts/{account_id}/crypto/refresh")
+async def refresh_crypto_account(account_id: int) -> dict[str, Any]:
+    async with db.get_connection() as conn:
+        account = await apply_crypto_refresh(conn, account_id)
+        await conn.commit()
+        return account
+
+
+@app.post("/api/accounts/{account_id}/crypto/addresses", status_code=201)
+async def create_crypto_address(
+    account_id: int, payload: CryptoAddressIn
+) -> dict[str, Any]:
+    async with db.get_connection() as conn:
+        account = await require_crypto_account(conn, account_id)
+        try:
+            chain = crypto.normalize_chain(payload.chain)
+            address = crypto.validate_address(chain, payload.address)
+        except crypto.CryptoError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            cursor = await conn.execute(
+                """
+                INSERT INTO crypto_addresses
+                    (account_id, label, chain, address, holdings, balance)
+                VALUES (?, ?, ?, ?, '[]', 0)
+                """,
+                (account_id, payload.label, chain, address),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Cette adresse est déjà dans le portefeuille",
+            ) from exc
+        address_id = cursor.lastrowid
+        try:
+            snapshot = await asyncio.to_thread(
+                crypto.fetch_holdings,
+                chain,
+                address,
+                account["currency"] or "EUR",
+            )
+            synced_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            await conn.execute(
+                """
+                UPDATE crypto_addresses
+                SET holdings = ?, balance = ?, synced_at = ?,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (
+                    crypto.holdings_to_json(snapshot["holdings"]),
+                    float(snapshot["fiat_balance"]),
+                    synced_at,
+                    address_id,
+                ),
+            )
+        except crypto.CryptoError:
+            # Address is kept even if the first sync fails.
+            pass
+        await recompute_crypto_portfolio(conn, account_id)
+        await conn.commit()
+        cursor = await conn.execute(
+            "SELECT * FROM crypto_addresses WHERE id = ?", (address_id,)
+        )
+        return shape_crypto_address(await cursor.fetchone())
+
+
+@app.put("/api/accounts/{account_id}/crypto/addresses/{address_id}")
+async def update_crypto_address(
+    account_id: int, address_id: int, payload: CryptoAddressUpdate
+) -> dict[str, Any]:
+    async with db.get_connection() as conn:
+        account = await require_crypto_account(conn, account_id)
+        cursor = await conn.execute(
+            """
+            SELECT * FROM crypto_addresses
+            WHERE id = ? AND account_id = ?
+            """,
+            (address_id, account_id),
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Adresse introuvable")
+        data = dict(row)
+        raw = payload.model_dump(exclude_unset=True)
+        if "label" in raw and raw["label"] is not None:
+            data["label"] = raw["label"]
+        if "chain" in raw and raw["chain"] is not None:
+            data["chain"] = raw["chain"]
+        if "address" in raw and raw["address"] is not None:
+            data["address"] = raw["address"].strip()
+        try:
+            data["chain"] = crypto.normalize_chain(data["chain"])
+            data["address"] = crypto.validate_address(data["chain"], data["address"])
+        except crypto.CryptoError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        chain_changed = data["chain"] != row["chain"] or data["address"] != row["address"]
+        try:
+            await conn.execute(
+                """
+                UPDATE crypto_addresses
+                SET label = ?, chain = ?, address = ?,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (data["label"], data["chain"], data["address"], address_id),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Cette adresse est déjà dans le portefeuille",
+            ) from exc
+        if chain_changed:
+            try:
+                snapshot = await asyncio.to_thread(
+                    crypto.fetch_holdings,
+                    data["chain"],
+                    data["address"],
+                    account["currency"] or "EUR",
+                )
+                synced_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                await conn.execute(
+                    """
+                    UPDATE crypto_addresses
+                    SET holdings = ?, balance = ?, synced_at = ?,
+                        updated_at = datetime('now')
+                    WHERE id = ?
+                    """,
+                    (
+                        crypto.holdings_to_json(snapshot["holdings"]),
+                        float(snapshot["fiat_balance"]),
+                        synced_at,
+                        address_id,
+                    ),
+                )
+            except crypto.CryptoError:
+                await conn.execute(
+                    """
+                    UPDATE crypto_addresses
+                    SET holdings = '[]', balance = 0, synced_at = NULL,
+                        updated_at = datetime('now')
+                    WHERE id = ?
+                    """,
+                    (address_id,),
+                )
+            await recompute_crypto_portfolio(conn, account_id)
+        await conn.commit()
+        cursor = await conn.execute(
+            "SELECT * FROM crypto_addresses WHERE id = ?", (address_id,)
+        )
+        return shape_crypto_address(await cursor.fetchone())
+
+
+@app.delete(
+    "/api/accounts/{account_id}/crypto/addresses/{address_id}",
+    status_code=204,
+)
+async def delete_crypto_address(account_id: int, address_id: int) -> Response:
+    async with db.get_connection() as conn:
+        await require_crypto_account(conn, account_id)
+        cursor = await conn.execute(
+            """
+            DELETE FROM crypto_addresses
+            WHERE id = ? AND account_id = ?
+            """,
+            (address_id, account_id),
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Adresse introuvable")
+        await recompute_crypto_portfolio(conn, account_id)
+        await conn.commit()
+        return Response(status_code=204)
 
 
 class SetupScheduledItem(BaseModel):
@@ -1589,6 +1971,9 @@ async def update_account(account_id: int, payload: AccountUpdate) -> dict[str, A
         loan_fields = {key: raw.pop(key) for key in loan_keys if key in raw}
         card_keys = ("credit_mode", "card_payment_account_id", "card_settle_day")
         card_fields = {key: raw.pop(key) for key in card_keys if key in raw}
+        # Legacy crypto_chain / crypto_address on the account are ignored.
+        raw.pop("crypto_chain", None)
+        raw.pop("crypto_address", None)
         # Only ``max_balance`` may be explicitly set to null (no cap); for the
         # other fields a null means "leave unchanged".
         updates = {
@@ -1607,6 +1992,25 @@ async def update_account(account_id: int, payload: AccountUpdate) -> dict[str, A
         if "loan_principal" in loan_fields and loan_fields["loan_principal"] is not None:
             updates["initial_balance"] = -abs(float(loan_fields["loan_principal"]))
         data.update(updates)
+        was_crypto = existing["type"] == "crypto"
+        if data["type"] == "crypto":
+            data["initial_balance"] = 0
+            data["credit_mode"] = "renouvelable"
+            data["card_payment_account_id"] = None
+            data["card_settle_day"] = None
+            data["crypto_chain"] = None
+            data["crypto_address"] = None
+        else:
+            data["crypto_chain"] = None
+            data["crypto_address"] = None
+            data["crypto_holdings"] = "[]"
+            data["crypto_balance"] = 0
+            data["crypto_synced_at"] = None
+            if was_crypto:
+                await conn.execute(
+                    "DELETE FROM crypto_addresses WHERE account_id = ?",
+                    (account_id,),
+                )
         if "credit_mode" in card_fields and card_fields["credit_mode"] is not None:
             data["credit_mode"] = card_fields["credit_mode"]
         if "card_payment_account_id" in card_fields:
@@ -1682,13 +2086,20 @@ async def update_account(account_id: int, payload: AccountUpdate) -> dict[str, A
                 day = int(str(start).split("-")[2])
                 data["card_settle_day"] = min(28, max(1, day))
 
+        holdings_raw = data.get("crypto_holdings")
+        if not isinstance(holdings_raw, str):
+            holdings_raw = crypto.holdings_to_json(
+                holdings_raw if isinstance(holdings_raw, list) else []
+            )
         await conn.execute(
             """
             UPDATE accounts
             SET name = ?, bank_name = ?, type = ?, currency = ?, initial_balance = ?,
                 overdraft_limit = ?, max_balance = ?, excluded = ?, archived = ?,
                 color = ?, notes = ?, credit_mode = ?, card_payment_account_id = ?,
-                card_settle_day = ?, updated_at = datetime('now')
+                card_settle_day = ?, crypto_chain = ?, crypto_address = ?,
+                crypto_holdings = ?, crypto_balance = ?, crypto_synced_at = ?,
+                updated_at = datetime('now')
             WHERE id = ?
             """,
             (
@@ -1706,6 +2117,11 @@ async def update_account(account_id: int, payload: AccountUpdate) -> dict[str, A
                 data.get("credit_mode") or "renouvelable",
                 data.get("card_payment_account_id"),
                 data.get("card_settle_day"),
+                data.get("crypto_chain"),
+                data.get("crypto_address"),
+                holdings_raw,
+                float(data.get("crypto_balance") or 0),
+                data.get("crypto_synced_at"),
                 account_id,
             ),
         )
@@ -2320,6 +2736,11 @@ async def validate_transaction_payload(
     allowed = allowed_archived or set()
     source = await get_account_row(conn, payload.account_id, "Compte associé introuvable")
     ensure_account_open(source, allowed)
+    if source["type"] == "crypto":
+        raise HTTPException(
+            status_code=400,
+            detail="Les comptes crypto sont en lecture seule (solde chaîne)",
+        )
 
     if payload.type == "transfer":
         if payload.to_account_id is None:
@@ -2335,6 +2756,11 @@ async def validate_transaction_payload(
             conn, payload.to_account_id, "Compte de destination introuvable"
         )
         ensure_account_open(target, allowed)
+        if target["type"] == "crypto":
+            raise HTTPException(
+                status_code=400,
+                detail="Les comptes crypto sont en lecture seule (solde chaîne)",
+            )
         if target["currency"] != source["currency"]:
             raise HTTPException(
                 status_code=400,

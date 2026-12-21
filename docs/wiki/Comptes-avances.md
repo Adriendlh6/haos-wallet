@@ -8,11 +8,12 @@
 | --- | --- |
 | **Compte courant** | Quotidien ; assistant de création (CSV → récurrences → catégories). |
 | **Épargne** | Cagnottes ; objectifs liés possibles. |
+| **Crypto** | Portefeuille watch-only multi-adresses / multi-chaînes. |
 | **Autre** | Tout le reste « simple » ; même assistant que courant / épargne. |
 | **Carte de crédit** | Encours, plafond, modes renouvelable / différé. |
 | **Prêt** | Emprunt avec échéancier / dette liée. |
 
-Sur **Comptes**, le résumé distingue Liquidité, Épargne, Crédit (dus) et Patrimoine.
+Sur **Comptes**, le résumé distingue Liquidité, Épargne, Crédit (dus) et Patrimoine. Les comptes crypto comptent dans l’épargne / patrimoine via le solde fiat actualisé.
 
 ## Options utiles
 
@@ -33,6 +34,24 @@ Le montant mis en avant est l’**encours** (ce que vous devez). Les achats sont
 Saisissez capital, mensualité, assurance, durée, 1ʳᵉ échéance (et éventuelle 1ʳᵉ mensualité différente). Une **dette liée** et un échéancier en découlent. *Rembourser* / *Planifier* / *Rapprocher* : seul le **capital** réduit le reste dû.
 
 Détail objectifs & dettes : *Paramètres* › *Objectifs et dettes*.
+
+## Crypto (watch-only)
+
+Compte de **suivi uniquement** : créez d’abord un **portefeuille**, puis ajoutez dedans une ou plusieurs **adresses publiques** (multi-chaînes). Aucune clé privée n’est demandée ni stockée.
+
+- **Bitcoin** : BTC.  
+- **Ethereum** : ETH + USDT, USDC, DAI, WETH.  
+- **Solana** : SOL + tous les SPL avec prix CoinGecko (découverte auto).  
+- **Base, Arbitrum, Optimism** : ETH + USDC, USDT.  
+- **Polygon** : POL + USDC, USDT.  
+- **BNB Chain** : BNB + USDC, USDT.  
+- Une adresse `0x…` n’a **pas** le même solde selon la chaîne (Ethereum ≠ Base ≠ Arbitrum…).  
+- Les stables **bridgés** EVM (USDC.e, USDbC) ne sont pas suivis.  
+- Sur Solana, seuls les SPL **valorisés par CoinGecko** apparaissent (les mints sans prix sont omis).  
+- Le solde du portefeuille est la **somme fiat** des adresses ; *Actualiser le solde* relit toutes les adresses.  
+- Pas d’écritures locales ni de virements vers/depuis ce compte.  
+- Les anciens comptes « 1 adresse = 1 compte » ne sont pas convertis automatiquement : recréez un portefeuille si besoin.  
+- Les API publiques peuvent être rate-limitées.
 
 ## Pièges fréquents
 

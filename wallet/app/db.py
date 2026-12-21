@@ -511,6 +511,48 @@ async def _migration_17_budget_account(conn: aiosqlite.Connection) -> None:
         )
 
 
+async def _migration_18_crypto_watch(conn: aiosqlite.Connection) -> None:
+    """Watch-only crypto accounts: public address + cached on-chain holdings."""
+    columns = (
+        ("crypto_chain", "TEXT"),
+        ("crypto_address", "TEXT"),
+        ("crypto_synced_at", "TEXT"),
+        ("crypto_holdings", "TEXT NOT NULL DEFAULT '[]'"),
+        ("crypto_balance", "REAL NOT NULL DEFAULT 0"),
+    )
+    for name, decl in columns:
+        if not await _column_exists(conn, "accounts", name):
+            await conn.execute(f"ALTER TABLE accounts ADD COLUMN {name} {decl}")
+
+
+async def _migration_19_crypto_addresses(conn: aiosqlite.Connection) -> None:
+    """Crypto portfolio: multiple public addresses per account (multi-chain)."""
+    await conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS crypto_addresses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id INTEGER NOT NULL
+                REFERENCES accounts(id) ON DELETE CASCADE,
+            label TEXT NOT NULL DEFAULT '',
+            chain TEXT NOT NULL,
+            address TEXT NOT NULL,
+            holdings TEXT NOT NULL DEFAULT '[]',
+            balance REAL NOT NULL DEFAULT 0,
+            synced_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (account_id, chain, address)
+        )
+        """
+    )
+    await conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_crypto_addresses_account
+            ON crypto_addresses(account_id)
+        """
+    )
+
+
 Migration = Callable[[aiosqlite.Connection], Awaitable[None]]
 
 MIGRATIONS: list[Migration] = [
@@ -531,6 +573,8 @@ MIGRATIONS: list[Migration] = [
     _migration_15_tx_scheduled_match,
     _migration_16_tx_notes,
     _migration_17_budget_account,
+    _migration_18_crypto_watch,
+    _migration_19_crypto_addresses,
 ]
 
 
